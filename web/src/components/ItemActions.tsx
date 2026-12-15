@@ -2,9 +2,12 @@ import { useState } from 'react'
 import { api, type Drive, type Node, type User } from '../api'
 import { notifyChanged } from '../events'
 import { useT } from '../i18n'
-import { openFolder } from '../motion'
+import { navigate } from '../router'
+import { downloadFile, itemDownloadUrl } from './content'
+import type { MenuOptions } from './ContextMenu'
 import { errorText, MoveDialog, NameDialog } from './Dialogs'
-import { hrefFor, storedSort } from './Items'
+import type { InfoActions } from './InfoPanel'
+import { hrefFor } from './Items'
 import { ShareDialog } from './Share'
 import { showToast } from './Toast'
 import { Viewer } from './Viewer'
@@ -15,6 +18,18 @@ interface ViewerState {
   files: Node[]
   index: number
   location: (n: Node) => string
+}
+
+export function itemMenuFor(node: Node, drive: Drive | undefined, info: InfoActions, details: () => void): MenuOptions {
+  return {
+    context: { kind: 'item', node, drive },
+    heading: node.name,
+    starred: node.starred,
+    actions: {
+      open: info.onOpen, share: info.onShare, rename: info.onRename, move: info.onMove, star: info.onStar, trash: info.onTrash,
+      details, download: () => downloadFile(itemDownloadUrl(node)),
+    },
+  }
 }
 
 // useItemActions is what can be done to an item wherever it is listed:
@@ -31,8 +46,7 @@ export function useItemActions({ drives, me, reload }: { drives: Drive[]; me: Us
   // among the files of list.
   function open(n: Node, list: Node[], location: (n: Node) => string) {
     if (n.kind === 'folder') {
-      const sort = storedSort()
-      openFolder(n.id, hrefFor(n.id, drives), sort.key, sort.desc)
+      navigate(hrefFor(n.id, drives))
       return
     }
     const files = list.filter((x) => x.kind === 'file')

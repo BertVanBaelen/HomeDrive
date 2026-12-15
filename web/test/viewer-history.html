@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Viewer Back regression</title>
+<div id="root"></div>
+<output>Pending</output>
+<script type="module">
+  import { createElement, useState } from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { Viewer } from '../src/components/Viewer'
+  import { openBackLayer } from '../src/router'
+
+  const output = document.querySelector('output')
+  const phone = new URLSearchParams(location.search).has('phone')
+  const file = {
+    id: 'file', name: 'example.zip', driveId: 'drive', kind: 'file', type: 'archive',
+    size: 1, createdAt: '2026-01-01T00:00:00Z', modifiedAt: '2026-01-01T00:00:00Z', starred: false,
+  }
+  function Fixture() {
+    const [open, setOpen] = useState(true)
+    return open && createElement(Viewer, {
+      files: [file], index: 0, location: 'Folder', onIndex() {}, onClose: () => setOpen(false),
+    })
+  }
+  function check(value, message) {
+    if (!value) throw new Error(message)
+  }
+  async function until(done, message) {
+    for (let i = 0; i < 40; i++) {
+      if (done()) return
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    throw new Error(message)
+  }
+  const drawer = () => document.querySelector('.viewer__info')
+  const viewer = () => document.querySelector('.viewer')
+  const token = () => history.state?.hd?.token
+
+  try {
+    check(matchMedia('(max-width: 699px)').matches === phone, 'Wrong viewport for this test')
+    createRoot(document.getElementById('root')).render(createElement(Fixture))
+    await until(token, 'Viewer did not register')
+    const viewerToken = token()
+    const info = viewer().querySelector('button[aria-pressed]')
+    info.click()
+    await until(drawer, 'Info panel did not open')
+    if (phone) {
+      await until(() => token() !== viewerToken, 'Phone Info did not register above viewer')
+      const drawerToken = token()
+      const removeTop = openBackLayer(() => removeTop())
+      history.back()
+      await until(() => token() === drawerToken, 'Back did not return to the drawer from a higher layer')
+      check(drawer(), 'Back dismissed the Info drawer under the higher layer')
+      viewer().querySelector('a').focus()
+      history.back()
+      await until(() => !drawer() && token() === viewerToken, 'Back did not dismiss only the drawer')
+      check(document.activeElement === info, 'Back did not restore Info focus')
+      info.click()
+      await until(() => drawer() && token() !== viewerToken, 'Phone Info did not reopen')
+      info.click()
+      await until(() => !drawer() && token() === viewerToken, 'Info toggle left a history layer')
+      check(document.activeElement === info, 'The Info toggle did not restore focus')
+    } else {
+      check(token() === viewerToken, 'Desktop Info unexpectedly added a Back layer')
+    }
+    history.back()
+    await until(() => !viewer(), 'Back did not close the viewer')
+    output.textContent = 'PASS'
+  } catch (error) {
+    output.textContent = `FAIL: ${error.message}`
+  }
+</script>
+</html>

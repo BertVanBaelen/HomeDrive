@@ -14,204 +14,339 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 //   /login, /login/homeassistant (add-on option), /setup, /recover, /welcome, /save
 
 const listeners = new Set<() => void>()
-const activeLayers = new Set<string>()
+const installed = window.matchMedia('(display-mode: standalone)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true
 
-// History. Every entry this app makes carries hd in history.state: doc
-// identifies this page load (entries from another load of the app can't be
-// trusted to be where the trail says), i is the entry's position, and layer
-// counts the overlays (dialogs, the viewer) open on top of the page. The
-// trail in sessionStorage remembers which path each position shows, so
-// "back to the folder above" can be a real Back when that folder is right
-// behind, and the share page can return to Home without growing history.
+type EntryKind = 'page' | 'layer' | 'root' | 'guard'
 
 interface Hd {
   doc: string
   i: number
-  layer: number
+  kind: EntryKind
+  from: string
   token?: string
 }
 
+type Entry = Pick<Hd, 'kind' | 'token'> & { path: string }
 interface Trail {
   doc: string
-  paths: Record<string, string>
+  entries: Record<string, Entry>
 }
 
 const trailKey = 'hd.trail'
 const trailSpan = 200
+const activeLayers = new Map<string, { hd: Hd; close: () => void }>()
 
 function randomId(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
 }
 
 function hdState(): Hd | null {
-  const hd = (history.state as { hd?: Partial<Hd> } | null)?.hd
-  if (!hd || typeof hd.doc !== 'string' || typeof hd.i !== 'number' || typeof hd.layer !== 'number') return null
-  return hd as Hd
+  const hd = (history.state as { hd?: Hd } | null)?.hd
+  return hd && typeof hd.doc === 'string' && Number.isSafeInteger(hd.i) && hd.i >= 0 &&
+    ['page', 'layer', 'root', 'guard'].includes(hd.kind) ? hd : null
 }
 
 function readTrail(): Trail | null {
   try {
     const t = JSON.parse(sessionStorage.getItem(trailKey) ?? 'null')
-    return t && typeof t.doc === 'string' && t.paths && typeof t.paths === 'object' ? t : null
+    return t && typeof t.doc === 'string' && t.entries && typeof t.entries === 'object' ? t : null
   } catch {
     return null
   }
 }
 
-function writeTrail(t: Trail) {
-  try {
-    sessionStorage.setItem(trailKey, JSON.stringify(t))
-  } catch {
-    // Private browsing can disable session storage; Back still works.
-  }
-}
+// The trail is tied to a branch of session history, not to a React mount or
+// document load. Keep it in memory too, in case sessionStorage is disabled.
+let trail = readTrail()
 
-// record notes that position i shows path. A new entry (push) ends what
-// was ahead of it.
-function record(hd: Hd, path: string, push: boolean) {
-  const t = readTrail()
-  const paths = t && t.doc === hd.doc ? t.paths : {}
-  paths[hd.i] = path
-  for (const k of Object.keys(paths)) {
+function record(hd: Hd, push: boolean) {
+  const entries = trail?.doc === hd.doc ? trail.entries : {}
+  entries[hd.i] = { path: here(), kind: hd.kind, token: hd.token }
+  for (const k of Object.keys(entries)) {
     const n = Number(k)
-    if ((push && n > hd.i) || n < hd.i - trailSpan) delete paths[k]
+    // The installed Home entry is also relevant after a long folder trail.
+    if ((push && n > hd.i) || (n < hd.i - trailSpan && entries[k].kind !== 'guard')) delete entries[k]
   }
-  writeTrail({ doc: hd.doc, paths })
+  trail = { doc: hd.doc, entries }
+  try {
+    sessionStorage.setItem(trailKey, JSON.stringify(trail))
+  } catch {
+    // Storage is optional; it is only needed across reloads.
+  }
 }
 
 function here(): string {
   return location.pathname + location.search
 }
 
-function current(): Hd {
-  let hd = hdState()
-  if (!hd) {
-    hd = { doc: randomId(), i: 0, layer: 0 }
-    history.replaceState({ ...(history.state ?? {}), hd }, '', location.href)
-    record(hd, here(), true)
-  }
+function write(kind: EntryKind, path: string, replace: boolean, token?: string): Hd {
+  const cur = hdState()
+  const hd: Hd = { doc: cur?.doc ?? randomId(), i: cur ? cur.i + (replace ? 0 : 1) : 0, kind, from: here(), token }
+  if (replace) history.replaceState({ ...history.state, hd }, '', path)
+  else history.pushState({ hd }, '', path)
+  record(hd, !replace)
   return hd
 }
 
-current()
-
-// A reload or a Forward into an old overlay entry has no React overlay that
-// can answer it. Turn that entry into an ordinary page entry, otherwise the
-// next navigate() mistakes it for a live layer and replaces instead of
-// pushing.
-function normalizeOrphanLayer() {
-  const hd = hdState()
-  if (!hd || hd.layer === 0 || (hd.token && activeLayers.has(hd.token))) return
-  // Forward can resurrect the editor entry after it was closed while the
-  // viewer beneath it is still mounted. Don't rewrite a still-live stack:
-  // step straight back to its active lower layer.
-  if (activeLayers.size) {
-    history.back()
-    return
-  }
-  const next: Hd = { doc: hd.doc, i: hd.i, layer: 0 }
-  history.replaceState({ hd: next }, '', location.href)
-  record(next, here(), false)
+function current(): Hd {
+  return hdState() ?? write('page', location.href, true)
 }
 
-normalizeOrphanLayer()
-window.addEventListener('popstate', () => queueMicrotask(normalizeOrphanLayer))
+type NavigationKind = 'push' | 'replace' | 'up' | 'tab' | 'back' | 'forward' | 'pop'
+export type Navigation = Readonly<{ from: string; to: string; kind: NavigationKind }>
+let navigation: Navigation | null = null
+const motionListeners = new Set<(navigation: Navigation) => void>()
+
+// Observe completed page changes; overlays and the guard do not change pages.
+export function getNavigation(): Navigation | null {
+  return navigation
+}
+
+export function useNavigation(): Navigation | null {
+  return useSyncExternalStore(subscribe, getNavigation)
+}
+
+// The address has changed, but listeners have not replaced the outgoing DOM.
+export function beforeNavigation(fn: (navigation: Navigation) => void) {
+  motionListeners.add(fn)
+  return () => { motionListeners.delete(fn) }
+}
+
+let guardTimer: number | undefined
+let homeGuard = { visible: false, stay }
+
+function setGuard(visible: boolean) {
+  window.clearTimeout(guardTimer)
+  guardTimer = visible ? window.setTimeout(stay, 4000) : undefined
+  if (homeGuard.visible !== visible) homeGuard = { visible, stay }
+}
+
+function stay() {
+  if (!homeGuard.visible || hdState()?.kind !== 'root') return
+  write('guard', '/', false)
+  setGuard(false)
+  publish('push')
+}
+
+export function getHomeGuard(): { visible: boolean; stay: () => void } {
+  return homeGuard
+}
+
+export function useHomeGuard(): { visible: boolean; stay: () => void } {
+  return useSyncExternalStore(subscribe, getHomeGuard)
+}
+
+let observed = { path: here(), hd: hdState() }
+type Intent = { kind: NavigationKind; push?: string }
+let pending: { doc: string; i: number; intent?: Intent } | undefined
+const deferredLayers = new Set<() => void>()
+
+function travel(cur: Hd, i: number, intent?: Intent) {
+  pending = { doc: cur.doc, i, intent }
+  history.go(i - cur.i)
+}
+
+function publish(kind: NavigationKind) {
+  const from = observed.path
+  const path = here()
+  const hd = hdState()
+  observed = { path, hd }
+  if (from !== path) {
+    navigation = { from, to: path, kind }
+    for (const fn of motionListeners) fn(navigation)
+  }
+  const closed = [...activeLayers.entries()].reverse().filter(([, layer]) =>
+    from !== path || layer.hd.doc !== hd?.doc || layer.hd.i > hd.i ||
+    (layer.hd.i === hd.i && layer.hd.token !== hd.token))
+  for (const [token] of closed) activeLayers.delete(token)
+  listeners.forEach((fn) => fn())
+  for (const [, layer] of closed) layer.close()
+}
+
+function known(cur: Hd): Trail['entries'] {
+  return trail?.doc === cur.doc ? trail.entries : {}
+}
+
+function isActive(token?: string): boolean {
+  return !!token && activeLayers.has(token)
+}
+
+// Skip orphan layers toward a known destination. At the end of the trail
+// (or on reload), fall back to the underlying entry for the same page.
+function restoreEntry(cur: Hd, direction = 0, intent?: Intent): boolean {
+  // A completed auth redirect can leave a Forward slot for Home. It
+  // should not make Back land on Home twice before showing the guard.
+  if (installed && cur.kind === 'page' && here() === '/') {
+    const home = homeIndex(cur)
+    if (home !== undefined && home < cur.i) {
+      travel(cur, home, intent)
+      return true
+    }
+  }
+  if (cur.kind !== 'layer' || isActive(cur.token)) return false
+  const entries = known(cur)
+  function destination(step: number, path?: string) {
+    for (let i = cur.i + step; entries[i] && (path === undefined || entries[i].path === path); i += step) {
+      if (entries[i].kind !== 'layer' || isActive(entries[i].token)) return i
+    }
+  }
+  const i = (direction ? destination(direction) : undefined) ?? destination(-1, here())
+  if (i !== undefined) {
+    travel(cur, i, intent)
+    return true
+  }
+  write('page', location.href, true)
+  return false
+}
+
+window.addEventListener('popstate', () => {
+  const target = hdState()
+  const from = observed.hd
+  const intent = target && target.doc === pending?.doc && target.i === pending.i ? pending.intent : undefined
+  const offset = from && target && from.doc === target.doc ? target.i - from.i : 0
+  pending = undefined
+  if (target && restoreEntry(target, Math.sign(offset), intent)) return
+  setGuard(installed && offset < 0 && from?.kind === 'guard' && target?.kind === 'root')
+  if (intent?.push) write('page', intent.push, false)
+  publish(intent?.kind ?? (offset < 0 ? 'back' : offset > 0 ? 'forward' : 'pop'))
+  for (const register of deferredLayers) {
+    if (pending) break
+    deferredLayers.delete(register)
+    register()
+  }
+})
+
+const launch = hdState()
+if (!launch && installed) {
+  const address = location.href
+  const atHome = here() === '/'
+  write('root', '/', true)
+  write('guard', atHome ? address : '/', false)
+  if (!atHome) write('page', address, false)
+} else if (installed && launch?.kind === 'root') {
+  write('guard', '/', false)
+} else if (launch) {
+  if (!known(launch)[launch.i]) record(launch, false)
+  restoreEntry(launch)
+} else current()
+observed = { path: here(), hd: hdState() }
 
 function subscribe(fn: () => void) {
   listeners.add(fn)
-  window.addEventListener('popstate', fn)
-  return () => {
-    listeners.delete(fn)
-    window.removeEventListener('popstate', fn)
-  }
+  return () => { listeners.delete(fn) }
 }
 
 // usePath is the current path with its query string.
 export function usePath(): string {
-  return useSyncExternalStore(subscribe, () => location.pathname + location.search)
+  return useSyncExternalStore(subscribe, () => observed.path)
 }
 
-// navigate opens path. From an overlay, the overlay's entry becomes the new
-// page, so Back from there doesn't stop at a page without its overlay.
+function openPage(path: string, replace: boolean, kind: NavigationKind) {
+  if (pending || path === here()) return
+  if (homeGuard.visible) stay()
+  const cur = current()
+  const overwrite = replace || cur.kind === 'layer'
+  const next = write(overwrite && cur.kind === 'guard' ? 'guard' : 'page', path, overwrite)
+  if (installed && replace && path === '/' && kind === 'replace') {
+    // Replace the expired auth address as well as landing on the armed Home.
+    const home = homeIndex(next)
+    if (home !== undefined && home < next.i) return travel(next, home, { kind })
+  }
+  publish(kind)
+}
+
 export function navigate(path: string, replace = false) {
+  openPage(path, replace, replace ? 'replace' : 'push')
+}
+
+function pageBehind(cur: Hd, matches: (path: string) => boolean): number | undefined {
+  const entries = known(cur)
+  for (let i = cur.i - 1; entries[i]; i--) {
+    const entry = entries[i]
+    if (entry.kind !== 'layer' && entry.kind !== 'root' && matches(entry.path)) return i
+  }
+}
+
+function homeIndex(cur: Hd): number | undefined {
+  const entries = known(cur)
+  return Object.keys(entries).map(Number).find((i) => i <= cur.i && entries[i].kind === 'guard')
+}
+
+// An ancestor can be more than one Back away (breadcrumbs and the rail).
+export function goUp(target: string) {
+  if (pending) return
+  const path = target.split('?', 1)[0]
+  const route = parseRoute(target)
+  // Signed-in folders are identified by pathname; a public link can encode its folder in the query.
+  const pathnameOnly = path === '/' || route.name === 'drive' || route.name === 'shared' ||
+    (route.name === 'files' && route.folderId !== null)
+  const matches = (entry: string) => pathnameOnly ? entry.split('?', 1)[0] === path : entry === target
+  if (matches(here())) return
+  const cur = current()
+  const i = pageBehind(cur, matches)
+  if (i !== undefined) travel(cur, i, { kind: 'up' })
+  else openPage(target, true, 'up')
+}
+
+// Installed tabs share one branch off Home. In ordinary tabs, Save can
+// still return to its previous Home while section links stay native.
+export function goTop(path = '/') {
+  if (pending) return
+  if (homeGuard.visible) stay()
   if (path === here()) return
   const cur = current()
-  if (replace || cur.layer > 0) {
-    const hd: Hd = { doc: cur.doc, i: cur.i, layer: 0 }
-    history.replaceState({ hd }, '', path)
-    record(hd, path, false)
+  if (installed) {
+    const home = homeIndex(cur)
+    if (home !== undefined && home < cur.i) return travel(cur, home, { kind: 'tab', push: path === '/' ? undefined : path })
+    openPage(path, home === undefined || path === '/', 'tab')
   } else {
-    const hd: Hd = { doc: cur.doc, i: cur.i + 1, layer: 0 }
-    history.pushState({ hd }, '', path)
-    record(hd, path, true)
+    const i = pageBehind(cur, (entry) => entry === path)
+    if (i !== undefined) travel(cur, i, { kind: 'tab' })
+    else openPage(path, true, 'tab')
   }
-  listeners.forEach((fn) => fn())
 }
 
-// pathBehind is the path of the entry n steps back, when it is known.
-function pathBehind(cur: Hd, n: number): string | undefined {
-  const t = readTrail()
-  return t && t.doc === cur.doc ? t.paths[cur.i - n] : undefined
+export function navigateTab(path: string) {
+  if (installed) goTop(path)
+  else openPage(path, false, 'tab')
 }
 
-// goUp goes to target, the folder above: a real Back when it is right
-// behind, else in place of this entry.
-export function goUp(target: string) {
-  const cur = current()
-  if (cur.layer === 0 && pathBehind(cur, 1) === target) history.back()
-  else navigate(target, true)
-}
-
-// goTop goes to path (Home) by going back to it when it is behind, else in
-// place of this entry, so history doesn't grow.
-export function goTop(path = '/') {
-  const cur = current()
-  for (let n = 1; n <= Math.min(cur.i, trailSpan); n++) {
-    if (pathBehind(cur, n) === path) {
-      history.go(-n)
-      return
-    }
-  }
-  navigate(path, true)
-}
-
-// useBackLayer gives an overlay (dialog, viewer) an entry in history while
-// open, so Back closes it before it leaves the page. Closed another way, it
-// takes its entry away again. Changing key after a Back gives the overlay a
-// new entry, for overlays that may stay open after all.
-export function useBackLayer(open: boolean, close: () => void, key = 0) {
-  const closeRef = useRef(close)
-  closeRef.current = close
-  useEffect(() => {
-    if (!open) return
+export function openBackLayer(close: () => void): () => void {
+  const token = randomId()
+  function register() {
     const cur = current()
-    const depth = cur.layer + 1
-    const token = randomId()
-    const hd: Hd = { doc: cur.doc, i: cur.i + 1, layer: depth, token }
-    activeLayers.add(token)
-    history.pushState({ hd }, '')
-    record(hd, here(), true)
-    let popped = false
-    const pop = () => {
-      if ((hdState()?.layer ?? 0) < depth) {
-        popped = true
-        activeLayers.delete(token)
-        closeRef.current()
-      }
-    }
-    window.addEventListener('popstate', pop)
-    return () => {
-      window.removeEventListener('popstate', pop)
-      activeLayers.delete(token)
-      if (!popped && hdState()?.token === token) history.back()
-    }
-  }, [open, key])
+    const hd = write('layer', location.href, cur.kind === 'layer' && !isActive(cur.token), token)
+    activeLayers.set(token, { hd, close })
+    observed.hd = hd
+  }
+  // Do not let an already scheduled traversal consume this layer.
+  if (pending) deferredLayers.add(register)
+  else register()
+  return () => {
+    if (deferredLayers.delete(register)) return
+    activeLayers.delete(token)
+    // Let another surface (or StrictMode's remount) reuse this entry
+    // before scheduling an asynchronous Back.
+    queueMicrotask(() => {
+      const top = hdState()
+      if (pending || top?.token !== token) return
+      if (!restoreEntry(top)) publish('pop')
+    })
+  }
 }
 
-// closeBackLayer closes the overlay on top through history when it has an
-// entry there, else directly.
+// Changing key reinstates a layer when Back could not close its surface.
+export function useBackLayer(open: boolean, close: () => void, key = 0) {
+  const ref = useRef(close)
+  ref.current = close
+  useEffect(() => open ? openBackLayer(() => ref.current()) : undefined, [open, key])
+}
+
 export function closeBackLayer(close: () => void) {
-  if ((hdState()?.layer ?? 0) > 0) history.back()
+  if (pending) return
+  const hd = hdState()
+  if (hd?.kind === 'layer' && isActive(hd.token)) travel(hd, hd.i - 1)
   else close()
 }
 

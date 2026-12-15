@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { api, setUnauthenticatedHandler, type User } from './api'
+import { Modal } from './components/Dialogs'
 import { Logo } from './components/Logo'
 import { ReauthDialog } from './components/Reauth'
 import { Page } from './components/Shell'
 import { Toast } from './components/Toast'
-import { detectLocale, LocaleContext, type Locale } from './i18n'
+import { detectLocale, LocaleContext, useT, type Locale } from './i18n'
+import { fadeIn, setFolderSession } from './motion'
 import { Account } from './pages/Account'
 import { Browser } from './pages/Browser'
 import { HomeAssistantLogin } from './pages/HomeAssistant'
@@ -14,17 +16,34 @@ import { Save } from './pages/Save'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Welcome } from './pages/Welcome'
-import { navigate, parseRoute, usePath } from './router'
+import { navigate, parseRoute, useHomeGuard, useNavigation, usePath } from './router'
 
 export function App() {
   const route = parseRoute(usePath())
   // undefined while the session is being checked, null when signed out.
-  const [user, setUser] = useState<User | null | undefined>(undefined)
+  const [user, setUserState] = useState<User | null | undefined>(undefined)
+  const navigation = useNavigation()
+  const setUser = useCallback((next: User | null) => {
+    setFolderSession(next?.id ?? null)
+    setUserState(next)
+  }, [])
 
   useEffect(() => {
     setUnauthenticatedHandler(() => setUser(null))
     api.me().then(setUser, () => setUser(null))
-  }, [])
+  }, [setUser])
+
+  useLayoutEffect(() => {
+    if (navigation?.kind !== 'tab' || !user?.id) return
+    const main = document.querySelector<HTMLElement>('.app main')
+    if (!main) return
+    main.classList.add('tab-motion')
+    const animation = fadeIn(main)
+    return () => {
+      animation?.cancel()
+      main.classList.remove('tab-motion')
+    }
+  }, [navigation, user?.id])
 
   const locale: Locale = user?.locale === 'nl' || user?.locale === 'en' ? user.locale : detectLocale()
   useEffect(() => {
@@ -40,6 +59,7 @@ export function App() {
   }
 
   async function signOut() {
+    setFolderSession(null)
     await api.logout().catch(() => {})
     setUser(null)
     navigate('/login', true)
@@ -77,13 +97,28 @@ export function App() {
         <Users me={user} />
       </Page>
     )
-  } else page = <Browser user={user} route={route} onSignOut={signOut} />
+  } else page = <Browser key={user.id} user={user} route={route} onSignOut={signOut} />
 
   return (
     <LocaleContext value={locale}>
       {page}
       <ReauthDialog haOnly={!!user?.haOnly} />
       <Toast />
+      <HomeGuard />
     </LocaleContext>
+  )
+}
+
+function HomeGuard() {
+  const t = useT()
+  const { visible, stay } = useHomeGuard()
+  if (!visible) return null
+  return (
+    <Modal title={t('home.closeTitle')} onClose={stay} backLayer={false}>
+      <p className="modal__body">{t('home.closeBody')}</p>
+      <div className="modal__foot">
+        <button type="button" className="btn btn--primary" onClick={stay}>{t('home.stay')}</button>
+      </div>
+    </Modal>
   )
 }

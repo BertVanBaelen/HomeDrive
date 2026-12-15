@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { api, type Drive, type LinkPreview } from '../api'
 import { FolderPicker } from '../components/Dialogs'
 import { fileTypes, Icon, icons } from '../components/Icon'
@@ -115,6 +115,10 @@ function filesOf(share: PendingShare, textName: string): File[] {
   return text ? [new File([text + '\n'], `${textName}.txt`, { type: 'text/plain' })] : []
 }
 
+function hasPendingContent(share: PendingShare): boolean {
+  return !!sharedLink(share) || filesOf(share, 'text').length > 0
+}
+
 // sharedText is the text shared together with files: it becomes their
 // description instead of being dropped.
 function sharedText(share: PendingShare): string {
@@ -133,7 +137,13 @@ export function Save() {
   const t = useT()
   const locale = useLocale()
   const status = new URLSearchParams(location.search).get('status')
-  const [shares, setShares] = useState<PendingShare[] | null>(null)
+  const [shares, setShareList] = useState<PendingShare[] | null>(null)
+  // Save and Discard can finish before React commits the updated list.
+  const currentShares = useRef(shares)
+  const setShares = useCallback((list: PendingShare[] | null) => {
+    currentShares.current = list
+    setShareList(list)
+  }, [])
   const [names, setNames] = useState<Record<string, string[]>>({})
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [titles, setTitles] = useState<Record<string, string>>({})
@@ -166,7 +176,7 @@ export function Save() {
         }
       })
       .catch(() => setShares([]))
-  }, [t])
+  }, [t, setShares])
 
   // Preselect the last folder used, if it still exists; else My Files.
   useEffect(() => {
@@ -204,19 +214,18 @@ export function Save() {
       })
     }
     const r = await addUploads(files, target.id, target.name, (notes[share.id] ?? '').slice(0, 5000))
-    setSaving(null)
-    if (r.failed) {
-      showToast(t('save.someFailed'), { error: true })
+    // Until the upload answers any conflicts, the picker stays here.
+    if (r.failed || !r.done) {
+      setSaving(null)
+      if (r.failed) showToast(t('save.someFailed'), { error: true })
       return
     }
-    // All skipped because their names were taken: the share stays.
-    if (files.length && !r.done) return
     await deleteShare(share.id).catch(() => {})
+    setSaving(null)
     rememberFolder(target)
-    setShares((s) => s?.filter((x) => x.id !== share.id) ?? null)
+    const remaining = removeShare(share.id)
     setSavedTo(target)
-    const remaining = shares?.filter((x) => x.id !== share.id) ?? []
-    if (remaining.length === 0) {
+    if (!remaining?.some(hasPendingContent)) {
       goTop('/')
       showToast(t('save.saved', { folder: target.path }), {
         action: {
@@ -233,10 +242,16 @@ export function Save() {
 
   async function discard(id: string) {
     await deleteShare(id)
-    setShares((s) => s?.filter((x) => x.id !== id) ?? null)
+    removeShare(id)
   }
 
-  const pending = shares?.filter((s) => sharedLink(s) || filesOf(s, 'text').length > 0) ?? []
+  function removeShare(id: string) {
+    const remaining = currentShares.current?.filter((s) => s.id !== id) ?? null
+    setShares(remaining)
+    return remaining
+  }
+
+  const pending = shares?.filter(hasPendingContent) ?? []
 
   return (
     <div className="settings">

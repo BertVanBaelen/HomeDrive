@@ -79,12 +79,13 @@ Out of scope: a compromised Home Assistant host or NAS, a compromised Cloudflare
 - `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`. `Referrer-Policy: no-referrer` keeps tokens out of `Referer` headers, and request logs show them as `…`.
 - Rate limits on unknown tokens, passwords and zips. The page shows no names of people. Creating, changing and removing links is audited.
 
-### Selections, zips, Markdown preview and signatures (v3)
+### Selections, zips, Markdown preview and session boundaries (v3)
 - `POST /api/nodes/batch` adds no new way in: every item goes through the same function and permission check as its single endpoint and is audited the same, one by one. At most 500 IDs per request; *Delete forever* needs a recent password as for one item. Skipped items answer only codes the single endpoints already give, so the batch reveals nothing a request per item wouldn't.
 - Zip of several: the one-time address carries 128 random bits, kept only in memory, valid 2 minutes, usable once, and only by the session that asked for it. Request logs show it as `…`, like link tokens. Building it checks every ID as for a folder zip; the same per-user limit of 2 zips at a time applies.
 - The Markdown preview builds React elements from marked's tokens: no `innerHTML`, raw HTML shown as text, images never loaded, links limited to `http`, `https` and `mailto` with `rel="noopener noreferrer nofollow"`.
-- Filled-in PDFs are written in the browser; the server stores the result like any upload (same sandbox for serving, poppler only for thumbnails) and never trusts or parses its contents otherwise. Saving in place needs edit rights, the edit lock and the version it started from, checked on creation and again on completion of the upload; people who can only view save a copy in their own My Files.
-- Signatures and initials are PNGs of at most 256 KB and 1600 × 600 pixels, decoded on upload to check them, returned only to their owner (`Cache-Control: no-store`), deletable in Account Settings, and changes are audited. They are a picture, not a cryptographic signature, and the app says so.
+- Folder-view cache entries are cleared on sign-out or account change; an access denial evicts stale entries for that folder across sorts. An obsolete 401 cannot clear a newer sign-in's cookie; explicit logout still revokes and clears the submitted session.
+
+WP9 (PDF fill and sign) is deferred and unimplemented. Its proposed controls for hostile PDFs, checked replacement and owner-only signature storage are in the [design](architecture.md#fill-in-and-sign-pdfs-v3); they are not current controls.
 
 ### Container and supply chain
 - Static Go binary on Alpine; no shell needed at runtime.
@@ -134,6 +135,14 @@ v2 is not released until the v1 checks are repeated on the new surface and these
    - Saved links: addresses that try to reach other hosts through the oEmbed lookup (user info, odd hosts, encoded schemes, redirects from the provider), thumbnail URLs off the provider's hosts, `javascript:` and `data:` addresses in uploaded `.url` files, very long descriptions.
    - Edit locks and versions: two editors racing, *Replace* during an edit, restore, deleting old versions.
    - Home Assistant login: rate limits through the Supervisor path, unlinked and disabled accounts, the add-on's security rating with `auth_api`.
+
+## v3 usability release checks
+
+The WP1–WP8 release gate is open. Task 12 ran the local web and Go suites; see the [handoff](v3-handoff.md) for results and remaining device and CI checks. Before release:
+
+- Check the access matrix for mixed-permission selections, restore and delete-forever (including recent-password enforcement). Check that ZIP links are bound to the issuing session, expire, are consumed once, remain masked in logs and recheck permissions before streaming.
+- Check Markdown rendering with untrusted input, and check account changes, sign-out and revoked folder access while stale requests are in flight. Verify private items remain inaccessible across ordinary shares and public links.
+- Recheck nested folder upload, sharing and normal versioned editing in the browser and run the full CI/security checks on the final candidate. Real Home Assistant and installed Android/iPhone validation remains outstanding.
 
 ## Reporting vulnerabilities
 

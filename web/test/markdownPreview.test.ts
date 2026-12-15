@@ -41,8 +41,20 @@ test('blocks: nested lists, quotes, code, tasks and tables', () => {
   assert.match(out, /<ol start="3"><li>three<\/li><\/ol>/)
   assert.match(out, /<pre><code>x &lt; y &amp;&amp; z<\/code><\/pre>/)
   assert.match(out, /<ul class="markdown-preview__tasks"><li><input type="checkbox" disabled="" readonly="" checked=""\/>done<\/li><li><input type="checkbox" disabled="" readonly=""\/>todo/i)
-  assert.match(out, /<th style="text-align:left">L<\/th><th style="text-align:right">R<\/th>/)
-  assert.match(out, /<td style="text-align:left">1<\/td>/)
+  assert.match(out, /<th [^>]*style="text-align:left">L<\/th><th [^>]*style="text-align:right">R<\/th>/)
+  assert.match(out, /<td [^>]*style="text-align:left">.*1<\/td>/)
+})
+
+test('reflowed Markdown tables keep each cell tied to its own column header', () => {
+  const out = html('| **A &amp; B** | [Notes](https://x.y/) |\n| --- | --- |\n| 1 | 2 |\n\n| `C &amp; D` |\n| --- |\n| 3 |')
+  const headers = [...out.matchAll(/<th [^>]*id="([^"]+)"/g)].map((m) => m[1])
+  const cells = [...out.matchAll(/<td [^>]*headers="([^"]+)"/g)].map((m) => m[1])
+  assert.equal(new Set(headers).size, 3)
+  assert.deepEqual(cells, headers)
+  assert.match(out, /aria-hidden="true">A &amp; B<\/span>1<\/td>/)
+  assert.match(out, /aria-hidden="true">Notes<\/span>2<\/td>/)
+  assert.match(out, /aria-hidden="true">C &amp;amp; D<\/span>3<\/td>/)
+  assert.equal(out.match(/<a /g)?.length, 1)
 })
 
 test('character references are shown once, code stays as written', () => {

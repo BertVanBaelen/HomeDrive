@@ -18,7 +18,7 @@ export function Welcome({ onSignedIn }: { onSignedIn: (u: User) => void }) {
 
   useEffect(() => {
     // Keep the token out of the address bar and history from now on.
-    if (location.hash) history.replaceState(null, '', location.pathname)
+    if (location.hash) history.replaceState(history.state, '', location.pathname + location.search)
     if (token) api.welcomeCheck(token).then(setLink, () => setInvalid(true))
   }, [token])
 

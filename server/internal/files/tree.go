@@ -121,6 +121,7 @@ func (s *Service) Children(ctx context.Context, userID, folderID string, sortBy 
 	SortNodes(out, sortBy, desc)
 	if it.canEdit() {
 		for i := range out {
+			out[i].CanChange = true
 			out[i].markEditable()
 		}
 	}
@@ -561,7 +562,10 @@ func (s *Service) Restore(ctx context.Context, userID, nodeID string) (Node, err
 	if err := tx.Commit(); err != nil {
 		return Node{}, err
 	}
-	return s.node(ctx, userID, it.ID)
+	n, err := s.node(ctx, userID, it.ID)
+	// Keep the destination checked by this transaction, even if the item moves again.
+	n.ParentID = parent
+	return n, err
 }
 
 // uniqueName returns name, or "name (2).ext", "name (3).ext"… if it is
