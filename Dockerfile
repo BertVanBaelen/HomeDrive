@@ -11,7 +11,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.24 AS server
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS server
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 WORKDIR /src/server
