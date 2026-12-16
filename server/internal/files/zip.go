@@ -70,6 +70,7 @@ func (s *Service) ArchiveMany(ctx context.Context, userID string, nodeIDs []stri
 	roots := make([]zipRoot, 0, len(nodeIDs))
 	used := map[string]bool{}
 	seen := map[string]bool{}
+	var parent Crumb
 	for _, nodeID := range nodeIDs {
 		if seen[nodeID] {
 			continue
@@ -79,6 +80,14 @@ func (s *Service) ArchiveMany(ctx context.Context, userID string, nodeIDs []stri
 		if err != nil {
 			return Archive{}, err
 		}
+		// The authorized path omits parents above a share's visible root.
+		if len(it.path) == 0 {
+			parent = Crumb{}
+		} else if p := it.path[len(it.path)-1]; len(roots) == 0 {
+			parent = p
+		} else if parent.ID != p.ID {
+			parent = Crumb{}
+		}
 		name := it.Name
 		if name == "" {
 			name = it.drive.Name
@@ -86,7 +95,11 @@ func (s *Service) ArchiveMany(ctx context.Context, userID string, nodeIDs []stri
 		name = uniqueZipName(zipSegment(name), it.IsFolder(), used)
 		roots = append(roots, zipRoot{id: it.ID, name: name, folder: it.IsFolder(), modified: it.ModifiedAt})
 	}
-	return Archive{Name: "Homedrive.zip", many: roots}, nil
+	name := parent.Name
+	if name == "" {
+		name = "Homedrive " + s.now().UTC().Format(time.DateOnly)
+	}
+	return Archive{Name: name + ".zip", many: roots}, nil
 }
 
 // uniqueZipName returns name, or name with " (n)" added, whichever is

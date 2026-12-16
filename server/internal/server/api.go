@@ -104,7 +104,7 @@ func (s *Server) authed(next http.HandlerFunc) http.HandlerFunc {
 				writeError(w, http.StatusInternalServerError, "internal")
 				return
 			}
-			clearSessionCookie(w)
+			// A delayed 401 must not clear a cookie issued by a newer sign-in.
 			writeError(w, http.StatusUnauthorized, "unauthenticated")
 			return
 		}

@@ -14,8 +14,8 @@ import (
 
 type details struct {
 	Node struct {
-		ID, Name string
-		Shared   bool
+		ID, Name          string
+		Shared, CanChange bool
 	}
 	Drive struct {
 		ID, Kind, Name, RootID, Role, SharedBy string
@@ -93,6 +93,76 @@ func nodeNames[T interface{ name() string }](list []T) string {
 }
 
 func (n node) name() string { return n.Name }
+
+func TestItemChangeCapability(t *testing.T) {
+	env := newTestEnv(t)
+	owner := env.signIn(t, "owner@example.com", "Owner")
+	viewer := env.signIn(t, "viewer@example.com", "Viewer")
+	r := owner.json("POST", "/api/drives", map[string]string{"name": "Club"})
+	expect(t, r, 201)
+	var drive driveInfo
+	r.decode(t, &drive)
+	viewerID := userID(t, viewer)
+	expect(t, owner.json("PUT", "/api/drives/"+drive.ID+"/members/"+viewerID, map[string]string{"role": "viewer"}), 204)
+	shared := mkdir(t, owner, drive.RootID, "Edit boundary")
+	child := mkdir(t, owner, shared.ID, "Descendant")
+	shareWith(t, owner, shared.ID, viewerID, "edit")
+
+	for _, test := range []struct {
+		id                  string
+		canChange, canShare bool
+	}{
+		{drive.RootID, false, false},
+		{shared.ID, false, false},
+		{child.ID, true, false},
+	} {
+		got := detailsOf(t, viewer, test.id)
+		if got.Node.CanChange != test.canChange || got.Drive.CanShare != test.canShare {
+			t.Errorf("viewer details for %s: canChange=%v canShare=%v", test.id, got.Node.CanChange, got.Drive.CanShare)
+		}
+	}
+	for _, test := range []struct {
+		parent, child string
+		canChange     bool
+	}{
+		{drive.RootID, shared.ID, false},
+		{shared.ID, child.ID, true},
+	} {
+		var got []struct {
+			ID        string
+			CanChange bool
+		}
+		r := viewer.get("/api/nodes/" + test.parent + "/children")
+		expect(t, r, 200)
+		r.decode(t, &got)
+		if len(got) != 1 || got[0].ID != test.child || got[0].CanChange != test.canChange {
+			t.Errorf("viewer children of %s: %+v", test.parent, got)
+		}
+	}
+	_, res := batch(t, viewer, map[string]any{"op": "trash", "ids": []string{shared.ID, child.ID}})
+	if !slices.Equal(res.Done, []string{child.ID}) || skippedCodes(res) != "shared_item" {
+		t.Fatalf("viewer trash: %+v", res)
+	}
+	for _, test := range []struct {
+		client   *client
+		canShare bool
+	}{
+		{viewer, false},
+		{owner, true},
+	} {
+		var items []struct {
+			ID        string
+			CanChange bool
+			Drive     struct{ CanShare bool }
+		}
+		r := test.client.get("/api/trash")
+		expect(t, r, 200)
+		r.decode(t, &items)
+		if len(items) != 1 || items[0].ID != child.ID || !items[0].CanChange || items[0].Drive.CanShare != test.canShare {
+			t.Errorf("trash for drive editor=%v: %+v", test.canShare, items)
+		}
+	}
+}
 
 // TestSharingAccess is the access matrix for sharing with people: drive
 // viewer, editor and manager, Can view and Can edit recipients, an admin

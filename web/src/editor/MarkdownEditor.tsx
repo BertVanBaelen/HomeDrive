@@ -1,12 +1,13 @@
 import { Editor as TipTap } from '@tiptap/core'
 import { Markdown } from '@tiptap/markdown'
+import { marked } from 'marked'
 import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Modal } from '../components/Dialogs'
 import { Icon, icons } from '../components/Icon'
 import { useT, type MessageKey } from '../i18n'
-import { pageExtensions, sameMeaning } from './markdownSchema'
-import { linkHref, markdownText, pageUnsafe, sameMarkdown, writeText, type MdToken } from './session'
+import { pageExtensions, sameMeaning, serializePage } from './markdownSchema'
+import { linkHref, markdownText, pageBlockReason, sameMarkdown, writeText, type MdToken } from './session'
 import { FileState, SourceArea, useFileText } from './TextEditor'
 import type { EditorBodyProps } from './useEditSession'
 
@@ -19,24 +20,37 @@ const paths = {
 }
 
 const extensions = [...pageExtensions, Markdown]
+const pageReasons = new Map<string, MessageKey>([
+  ['html', 'editor.sourceHTML'],
+  ['image', 'editor.sourceImage'],
+  ['table', 'editor.sourceTable'],
+  ['del', 'editor.sourceStrikethrough'],
+  ['task-list', 'editor.sourceTasks'],
+  ['link', 'editor.sourceLink'],
+])
 
 // Mode: page and source are the user's choice. tidy: the page editor would
 // write this file's Markdown differently (another bullet style, spacing),
 // so Page asks first. blocked: the file has what the page editor can't keep
-// (HTML, images, tables, task lists …), so it stays in source.
-type Mode = 'page' | 'source' | 'tidy' | 'blocked'
+// (HTML, images, tables, task lists …), so it stays in source. checking:
+// Source was edited and Page is unavailable until the draft is checked.
+type Mode = 'page' | 'source' | 'tidy' | 'blocked' | 'checking'
 
 // MarkdownEditor edits Markdown on a page, or as its source (.md).
 export default function MarkdownEditor({ session, header }: EditorBodyProps<string>) {
   const t = useT()
+  const restrictionId = useId()
   const file = useFileText(session)
   const [mode, setMode] = useState<Mode>('page')
+  const [blockMessage, setBlockMessage] = useState<MessageKey>('editor.sourceOnly')
   const [editor, setEditor] = useState<TipTap | null>(null)
   const [linking, setLinking] = useState(false)
   const [switching, setSwitching] = useState(false)
   // tidyOk: the user agreed to the page editor's way of writing Markdown.
   const tidyOk = useRef(false)
   const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const [sourceRevision, recheckSource] = useReducer((n: number) => n + 1, 0)
+  const sourceCheck = useRef<ReturnType<typeof setTimeout>>(undefined)
   const host = useRef<HTMLDivElement>(null)
   // text is the Markdown as last shown in the source view (or loaded); read
   // gives the latest, also from the page editor.
@@ -48,14 +62,26 @@ export default function MarkdownEditor({ session, header }: EditorBodyProps<stri
     if (file && 'text' in file) text.current = file.text
   }
   const loaded = file && 'text' in file ? file : null
+  const onPage = mode === 'page'
+
+  useEffect(() => () => {
+    clearTimeout(sourceCheck.current)
+    sourceCheck.current = undefined
+  }, [loaded, session])
 
   useEffect(() => {
-    if (!loaded || mode !== 'page') return
-    const fmt = loaded.format
+    if (!loaded || sourceCheck.current !== undefined) return
+    const original = text.current
+    const reason = pageBlockReason(marked.lexer(original) as unknown as MdToken[])
+    if (reason !== null) {
+      setBlockMessage(pageReasons.get(reason) ?? 'editor.sourceOnly')
+      setMode('blocked')
+      return
+    }
     const ed = new TipTap({
       element: null,
       extensions,
-      content: text.current,
+      content: original,
       contentType: 'markdown',
       injectCSS: false,
       editable: !session.readOnly,
@@ -63,48 +89,68 @@ export default function MarkdownEditor({ session, header }: EditorBodyProps<stri
         attributes: { class: 'editor__rich', role: 'textbox', 'aria-multiline': 'true', 'aria-label': t('editor.docText') },
       },
     })
-    const unsafe = pageUnsafe(ed.markdown!.instance.lexer(text.current) as unknown as MdToken[])
-    const md = ed.getMarkdown()
-    if (unsafe || !sameMeaning(md, text.current)) {
+    const md = serializePage(ed.markdown!, ed.getJSON())
+    if (!sameMeaning(md, original)) {
       ed.destroy()
+      setBlockMessage('editor.sourceOnly')
       setMode('blocked')
       return
     }
-    if (!tidyOk.current && !sameMarkdown(md, text.current)) {
+    const tidy = !tidyOk.current && !sameMarkdown('', original) && !sameMarkdown(md, original)
+    if (!onPage || tidy) {
       ed.destroy()
-      setMode('tidy')
+      setMode(tidy ? 'tidy' : 'source')
       return
     }
     ed.mount(host.current!)
-    read.current = () => ed.getMarkdown()
-    ed.on('update', () => session.change(() => writeText(markdownText(read.current(), fmt), fmt)))
+    const fmt = original === loaded.text ? loaded.format : {
+      ...loaded.format,
+      finalNewline: original.endsWith('\n'),
+    }
+    // Keep the exact source until an actual document change. Serialize on demand.
+    let draft = original
+    let changed = false
+    const current = () => {
+      if (changed) {
+        draft = markdownText(serializePage(ed.markdown!, ed.getJSON(), { text: original, rendered: md }), fmt)
+        changed = false
+      }
+      return draft
+    }
+    read.current = current
+    ed.on('update', () => {
+      changed = true
+      session.change(() => writeText(current(), fmt))
+    })
     ed.on('transaction', redraw)
     setEditor(ed)
     return () => {
       // Changes not saved yet are written out from what was on the page; a
       // new page editor starts from it too, unless the file was read again.
-      const last = ed.getMarkdown()
+      const last = current()
       read.current = () => last
-      if (seen.current === loaded) text.current = markdownText(last, fmt)
+      if (seen.current === loaded) text.current = last
       setEditor(null)
       ed.destroy()
     }
-  }, [loaded, mode, session, t])
+  }, [loaded, onPage, sourceRevision, session, t])
 
   useEffect(() => editor?.setEditable(!session.readOnly, false), [editor, session.readOnly])
 
   if (!loaded) return <FileState file={file} session={session} />
   const fmt = loaded.format
+  const blocked = mode === 'blocked'
   const toggle = header && createPortal(
     <div className="editor__modes" role="group" aria-label={t('editor.modes')}>
-      <button type="button" aria-pressed={mode === 'page'} disabled={mode === 'blocked'}
+      <button type="button" aria-pressed={mode === 'page'} disabled={blocked || mode === 'checking'}
+        title={blocked ? t(blockMessage) : undefined} aria-describedby={blocked ? restrictionId : undefined}
         onClick={() => mode === 'tidy' ? setSwitching(true) : setMode('page')}>
         {t('editor.page')}
       </button>
       <button type="button" aria-pressed={mode !== 'page'} aria-label={t('editor.sourceLabel')}
         onClick={() => {
           if (mode !== 'page') return
-          text.current = markdownText(read.current(), fmt)
+          text.current = read.current()
           setMode('source')
         }}>
         {t('editor.source')}
@@ -119,13 +165,20 @@ export default function MarkdownEditor({ session, header }: EditorBodyProps<stri
         <div className="editor__page editor__page--source">
           {toggle}
           {(mode === 'blocked' || mode === 'tidy') && (
-            <p className="editor__note">
-              {mode === 'blocked' ? t('editor.sourceOnly') : t('editor.tidyNote')}
+            <p className="editor__note" id={restrictionId}>
+              {blocked ? t(blockMessage) : t('editor.tidyNote')}
             </p>
           )}
           <SourceArea session={session} text={text.current} label={t('editor.sourceLabel')}
             onChange={(s) => {
               text.current = s
+              setMode('checking')
+              setSwitching(false)
+              clearTimeout(sourceCheck.current)
+              sourceCheck.current = setTimeout(() => {
+                sourceCheck.current = undefined
+                recheckSource()
+              }, 200)
               session.change(writeText(s, fmt))
             }} />
         </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react'
 import { useT } from '../i18n'
 import { clampPan, clampZoom, fit, zoomAtPoint, type View } from '../zoom'
 
@@ -10,6 +10,18 @@ type Gesture =
 
 const fromBar = (target: EventTarget | null) => target instanceof Element && !!target.closest('.zoom-bar')
 
+export function useZoomControls() {
+  const [shown, setShown] = useState(false)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const reveal = useCallback(() => {
+    setShown(true)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setShown(false), 3000)
+  }, [])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  return { shown, reveal }
+}
+
 // ZoomStage lets one picture be zoomed and moved: pinch, double-click or
 // double-tap, Ctrl + wheel, the + − 0 keys and the zoom bar; zoomed in, it
 // is dragged around. At fit, a sideways swipe goes to the previous or next
@@ -17,6 +29,7 @@ const fromBar = (target: EventTarget | null) => target instanceof Element && !!t
 // file, so every file starts at fit.
 export function ZoomStage({ children, onPrev, onNext }: { children: ReactNode; onPrev?: () => void; onNext?: () => void }) {
   const t = useT()
+  const { shown, reveal } = useZoomControls()
   const stage = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const pointers = useRef(new Map<number, { x: number; y: number }>())
@@ -51,20 +64,24 @@ export function ZoomStage({ children, onPrev, onNext }: { children: ReactNode; o
     const wheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
+      reveal()
       const at = local(e.clientX, e.clientY)
       zoomTo(viewRef.current.scale * Math.exp(-e.deltaY / 300), at)
     }
     const gestureStart = (e: Event) => e.preventDefault()
     el.addEventListener('wheel', wheel, { passive: false })
     el.addEventListener('gesturestart', gestureStart)
+    el.addEventListener('gesturechange', gestureStart)
     return () => {
       el.removeEventListener('wheel', wheel)
       el.removeEventListener('gesturestart', gestureStart)
+      el.removeEventListener('gesturechange', gestureStart)
     }
-  }, [])
+  }, [reveal])
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      if (stage.current?.closest('[inert]')) return
       const el = e.target as HTMLElement | null
       if (e.ctrlKey || e.metaKey || e.altKey || el?.closest('input, textarea, [contenteditable="true"]')) return
       if (e.key === '+' || e.key === '=') zoomTo(viewRef.current.scale + 0.5)
@@ -100,6 +117,7 @@ export function ZoomStage({ children, onPrev, onNext }: { children: ReactNode; o
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const g = gesture.current
     if (g?.kind === 'pinch' && pointers.current.size === 2) {
+      reveal()
       const [a, b] = [...pointers.current.values()]
       const scale = clampZoom((g.start.scale * Math.hypot(a.x - b.x, a.y - b.y)) / g.distance)
       show(zoomAtPoint(g.start, scale, g.mid))
@@ -134,12 +152,12 @@ export function ZoomStage({ children, onPrev, onNext }: { children: ReactNode; o
   const zoomed = view.scale > 1
   return (
     <div ref={stage} className={'zoom-stage' + (zoomed ? ' zoom-stage--zoomed' : '')}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={double}>
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={double} onClick={reveal}>
       <div ref={content} className="zoom-stage__content"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
         {children}
       </div>
-      <div className="zoom-bar" role="group" aria-label={t('zoom.label')}>
+      <div className={'zoom-bar' + (shown ? ' zoom-bar--shown' : '')} role="group" aria-label={t('zoom.label')}>
         <button type="button" aria-label={t('zoom.out')} disabled={!zoomed} onClick={() => zoomTo(view.scale - 0.5)}>−</button>
         <span>{Math.round(view.scale * 100)}%</span>
         <button type="button" aria-label={t('zoom.in')} disabled={view.scale >= 3} onClick={() => zoomTo(view.scale + 0.5)}>+</button>

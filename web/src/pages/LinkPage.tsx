@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError, linkContent, linkThumb, linkZipUrl, type LinkPage as Page, type Node, type PublicNode } from '../api'
-import { ContentUrlContext, ThumbUrlContext } from '../components/content'
+import { ContentUrlContext, downloadFile, itemDownloadUrl, ThumbUrlContext } from '../components/content'
 import { errorText } from '../components/Dialogs'
 import { Icon, icons } from '../components/Icon'
-import { Empty, Grid, PageHead, type Crumb } from '../components/Items'
+import { Empty, FileArea, Grid, PageHead, type Crumb } from '../components/Items'
 import { Logo } from '../components/Logo'
 import { Viewer } from '../components/Viewer'
 import { useT } from '../i18n'
@@ -108,6 +108,10 @@ export function LinkPage({ token, nodeId }: { token: string; nodeId: string | nu
 
   const items = (page.children ?? []).map(toNode)
   const files = items.filter((n) => n.kind === 'file')
+  const open = (n: Node) => {
+    if (n.kind === 'folder') navigate(linkPath(token, n.id))
+    else setViewing(files.findIndex((f) => f.id === n.id))
+  }
   const crumbs: Crumb[] = page.path.length
     ? [...page.path, { id: node.id, name: node.name }].map((c, i) => ({
         name: c.name,
@@ -137,17 +141,23 @@ export function LinkPage({ token, nodeId }: { token: string; nodeId: string | nu
                   </a>
                 )} />
               <div className="files-row">
-                <section aria-label={node.name} className="files">
+                <FileArea key={node.id} label={node.name} forItem={(id) => {
+                  const n = items.find((item) => item.id === id)
+                  return n && {
+                    context: { kind: 'link' },
+                    heading: n.name,
+                    actions: {
+                      open: () => open(n),
+                      download: () => downloadFile(itemDownloadUrl(n, content, (id) => linkZipUrl(token, id))),
+                    },
+                  }
+                }}>
                   {items.length === 0 ? (
                     <Empty icon={icons.folder} title={t('empty.folder.title')} body={t('link.emptyBody')} />
                   ) : (
-                    <Grid items={items} selected={null}
-                      onOpen={(n) => {
-                        if (n.kind === 'folder') navigate(linkPath(token, n.id))
-                        else setViewing(files.findIndex((f) => f.id === n.id))
-                      }} />
+                    <Grid items={items} selected={null} onOpen={open} />
                   )}
-                </section>
+                </FileArea>
               </div>
             </main>
           </div>

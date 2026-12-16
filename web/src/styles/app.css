@@ -712,6 +712,77 @@
   flex: 999 1 420px;
   min-width: 0;
 }
+.files--context-background {
+  min-height: 16rem;
+  padding-block-end: var(--space-4);
+}
+@media (min-width: 700px) {
+  .main:has(> .files-row > .files--context-background),
+  .files--context-background {
+    align-self: stretch;
+  }
+  .files-row:has(> .files--context-background) {
+    flex: 1;
+  }
+}
+.context-menu {
+  position: fixed;
+  z-index: 44;
+  width: max-content;
+  min-width: min(208px, calc(100vw - 8px));
+  max-width: min(320px, calc(100vw - 8px));
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
+  padding: var(--space-1);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-control);
+  background: #fff;
+  box-shadow: var(--shadow-float);
+}
+.context-menu__heading {
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  color: var(--gray-500);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-menu__separator {
+  margin: var(--space-1) 0;
+  border-top: 1px solid var(--gray-200);
+}
+.context-menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: 4px;
+  color: var(--gray-800);
+  background: transparent;
+  text-align: start;
+}
+.context-menu button:is(:focus, :hover) {
+  background: var(--primary-50);
+}
+.context-menu button:focus-visible {
+  outline-offset: -2px;
+}
+.context-menu button[aria-disabled="true"] {
+  color: var(--gray-500);
+  cursor: default;
+}
+.context-menu button.context-menu__danger:not([aria-disabled="true"]) {
+  color: var(--danger-strong);
+}
+.context-menu kbd {
+  margin-inline-start: auto;
+  color: var(--gray-500);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
@@ -1129,9 +1200,17 @@
   pointer-events: none;
   transform-origin: 0 0;
 }
-/* Cards placed by the zoom don't also run their entrance. */
-.grid--zoomed .card {
+.folder-motion :is(.card, .row, .table) {
   animation: none;
+}
+.folder-motion-card {
+  position: fixed;
+  z-index: 20;
+  margin: 0;
+  pointer-events: none;
+}
+.tab-motion :is(.card, .row, .quick__item) {
+  animation-name: fade-in;
 }
 
 /* list view */
@@ -1139,6 +1218,10 @@
   display: flex;
   align-items: flex-start;
   gap: 16px;
+}
+.list-wrap > .empty {
+  flex: 1;
+  min-width: 0;
 }
 .rail {
   flex: 0 0 220px;
@@ -1202,6 +1285,9 @@
   border-radius: var(--radius-card);
   overflow-x: auto;
   animation: fade-in 0.2s ease-out backwards;
+}
+.table--motion-overflow {
+  overflow: visible;
 }
 .table__inner {
   min-width: 440px;
@@ -1849,6 +1935,9 @@
   justify-content: center;
   animation: viewer-in 0.34s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
 }
+.viewer--flip .viewer__content {
+  animation: none;
+}
 .viewer__content--doc {
   width: 100%;
   height: 100%;
@@ -2232,9 +2321,12 @@
 }
 
 /* The "You are here" rail needs room next to the list. */
-@media (max-width: 1099px) {
+@media (width < 1100px) {
   .rail {
     display: none;
+  }
+  .row {
+    animation-name: fade-in;
   }
 }
 
@@ -2442,12 +2534,6 @@
   }
 }
 
-/* The folder card pressed while its contents load. */
-.card.is-opening {
-  transform: scale(0.98);
-  border-color: var(--primary-700);
-}
-
 /* ---------- v3: selection, viewer zoom, Markdown preview ---------- */
 .selection-circle {
   position: absolute;
@@ -2468,6 +2554,7 @@
   transition: opacity 0.15s, border-color 0.15s, background 0.15s;
 }
 .card:hover .selection-circle,
+.card:focus-within .selection-circle,
 .card.is-multi-selected .selection-circle,
 .row:hover .selection-circle,
 .row.is-multi-selected .selection-circle,
@@ -2491,18 +2578,33 @@
   background: var(--primary-50);
   box-shadow: 0 0 0 1px var(--primary-700);
 }
+.selectable-item {
+  -webkit-touch-callout: none;
+}
+.selection-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.selection-controls small {
+  display: block;
+  color: var(--gray-500);
+}
 .selection-bar {
   position: fixed;
   z-index: 40;
   left: 50%;
   bottom: calc(18px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100vw - 32px);
-  min-width: min(560px, calc(100vw - 32px));
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: center;
+  gap: 6px;
   padding: 8px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 16px;
@@ -2513,25 +2615,6 @@
 }
 .app-body:has(.selection-bar) {
   padding-bottom: calc(96px + env(safe-area-inset-bottom));
-}
-.selection-bar__count,
-.selection-bar__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.selection-bar__count strong {
-  padding: 0 6px;
-  white-space: nowrap;
-  font-size: 13px;
-}
-.selection-bar__limit {
-  color: #d1d5db;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.selection-bar .icon-btn {
-  color: #d1d5db;
 }
 .selection-action {
   min-height: 40px;
@@ -2572,6 +2655,9 @@
   border-radius: var(--radius-control);
   padding: 0 10px;
   background: #fff;
+}
+.viewer__text-controls {
+  display: contents;
 }
 .viewer__modes,
 .viewer__zoom {
@@ -2638,8 +2724,7 @@
   width: 100%;
   height: 100%;
 }
-.zoom-bar,
-.pdf__zoom {
+.zoom-bar {
   position: absolute;
   z-index: 4;
   left: 50%;
@@ -2656,8 +2741,7 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   cursor: default;
 }
-.zoom-bar button,
-.pdf__zoom button {
+.zoom-bar button {
   height: 32px;
   min-width: 32px;
   padding: 0 8px;
@@ -2669,21 +2753,28 @@
   font-size: 13px;
   cursor: pointer;
 }
-.zoom-bar button:hover:not(:disabled),
-.pdf__zoom button:hover:not(:disabled) {
+.zoom-bar button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.12);
 }
-.zoom-bar button:disabled,
-.pdf__zoom button:disabled {
+.zoom-bar button:disabled {
   opacity: 0.4;
   cursor: default;
 }
-.zoom-bar span,
-.pdf__zoom span {
+.zoom-bar span {
   min-width: 48px;
   text-align: center;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+.pdf__zoom {
+  pointer-events: none;
+}
+.pdf__zoom > button {
+  pointer-events: auto;
+}
+.pdf__current-page {
+  padding: 0 8px;
+  white-space: nowrap;
 }
 /* The pages scroll both ways under a zoom bar that stays put. Centred
    while they fit, start-aligned once wider, so nothing is cut off. */
@@ -2747,6 +2838,9 @@
   border: 1px solid #e5e7eb;
   padding: 8px;
   text-align: left;
+}
+.markdown-preview__table-label {
+  display: none;
 }
 .markdown-preview__tasks {
   list-style: none;
@@ -2814,53 +2908,105 @@
     color: #fff;
     box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
   }
-  .tabbar__add:disabled {
+  .tabbar__add[aria-disabled='true'] {
     opacity: 0.45;
   }
   .account-menu__phone-trash {
     display: flex;
   }
+  .app:has(.selection-controls) > :is(.app-header, .tabbar) {
+    display: none;
+  }
+  .app-body:has(.selection-controls) {
+    padding-top: calc(76px + env(safe-area-inset-top));
+  }
+  .selection-controls {
+    position: fixed;
+    z-index: 30;
+    inset: 0 0 auto;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    border-bottom: 1px solid var(--gray-200);
+    background: #fff;
+  }
+  .selection-controls > :last-child {
+    margin-inline-start: auto;
+  }
   .selection-bar {
-    right: 8px;
-    left: 8px;
-    bottom: calc(76px + env(safe-area-inset-bottom));
-    min-width: 0;
+    inset: auto 0 0;
+    width: auto;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
     max-width: none;
+    border-radius: 0;
     transform: none;
   }
   /* Room to scroll the last items out from under the selection bar. */
   .app-body:has(.selection-bar) {
-    padding-bottom: calc(176px + env(safe-area-inset-bottom));
+    padding-bottom: calc(104px + env(safe-area-inset-bottom));
   }
-  .selection-bar__actions {
-    flex: 1;
-    justify-content: flex-end;
-  }
-  /* Icons only; the label stays for screen readers. */
   .selection-action span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .selection-action {
-    position: relative;
-    width: 40px;
-    justify-content: center;
-    padding: 0;
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    padding: 6px 2px;
+    font-size: 11px;
+    text-align: center;
   }
   .markdown-preview {
     min-height: calc(100dvh - 112px);
     padding: 24px 20px;
   }
-  /* The bar is narrow: the Page | .md switch stays, text size goes. */
-  .viewer__zoom {
-    display: none;
+  .markdown-preview pre {
+    white-space: pre-wrap;
   }
-  .zoom-bar,
-  .pdf__zoom {
+  .markdown-preview__table :is(table, thead, tbody, tr, th, td) {
+    display: block;
+  }
+  /* Only hide headers with row labels, and leave header links visible. */
+  .markdown-preview__table table:has(> tbody > tr) th:not(:has(a)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .markdown-preview__table tbody tr {
+    border-top: 1px solid #e5e7eb;
+    padding-block: 8px;
+  }
+  .markdown-preview__table td {
+    border: 0;
+  }
+  .markdown-preview__table-label {
+    display: block;
+    font-weight: 700;
+  }
+  .viewer__bar:has(.viewer__text-controls) {
+    flex-wrap: wrap;
+  }
+  .viewer__text-controls {
+    display: flex;
+    flex: 1 0 100%;
+    justify-content: space-between;
+    gap: 8px;
+    order: 1;
+  }
+  .viewer__zoom {
+    margin-inline-start: auto;
+  }
+  .zoom-bar {
     bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+  /* Leave the buttons in the keyboard order, and never hide a focused bar. */
+  .zoom-bar:not(.zoom-bar--shown, :focus-within) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .pdf__zoom:not(.zoom-bar--shown, :focus-within) > button {
+    pointer-events: none;
   }
 }

@@ -22,10 +22,9 @@ export function writeText(text: string, format: TextFormat): string {
   return (format.bom ? '\uFEFF' : '') + (format.crlf ? text.replace(/\n/g, '\r\n') : text)
 }
 
-// markdownText gives the page editor's markdown the file's final newline.
+// Add the file's final newline if the page editor didn't write one already.
 export function markdownText(md: string, format: TextFormat): string {
-  const body = md.replace(/\n+$/, '')
-  return body && format.finalNewline ? body + '\n' : body
+  return md && format.finalNewline && !md.endsWith('\n') ? md + '\n' : md
 }
 
 // sameMarkdown compares markdown ignoring line endings and final newlines.
@@ -61,7 +60,7 @@ export interface MdToken {
   items?: MdToken[]
 }
 
-// pageUnsafe finds Markdown the page editor can't show without changing it
+// The page editor can't show every kind of Markdown without changing it
 // (marked's tokens). It is an allowlist: HTML, images, tables, strike-through,
 // task lists, footnotes and anything marked adds later keep the page closed,
 // as do links other than to web pages and e-mail.
@@ -70,15 +69,18 @@ const pageTokenTypes = new Set([
   'hr', 'space', 'text', 'strong', 'em', 'codespan', 'br', 'link', 'escape',
 ])
 
+export function pageBlockReason(tokens: MdToken[]): string | null {
+  for (const token of tokens) {
+    if (token.task === true || token.type === 'checkbox') return 'task-list'
+    if (!pageTokenTypes.has(token.type) || (token.type === 'link' && !safeUrl(token.href ?? ''))) return token.type
+    const nested = pageBlockReason(token.tokens ?? []) ?? pageBlockReason(token.items ?? [])
+    if (nested !== null) return nested
+  }
+  return null
+}
+
 export function pageUnsafe(tokens: MdToken[]): boolean {
-  return tokens.some(
-    (t) =>
-      !pageTokenTypes.has(t.type) ||
-      t.task === true ||
-      (t.type === 'link' && !safeUrl(t.href ?? '')) ||
-      pageUnsafe(t.tokens ?? []) ||
-      pageUnsafe(t.items ?? []),
-  )
+  return pageBlockReason(tokens) !== null
 }
 
 export type SaveStatus =

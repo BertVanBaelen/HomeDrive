@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { api, ApiError, type Node } from '../api'
 import { errorText, Modal } from '../components/Dialogs'
 import { fileTypes, Icon, icons } from '../components/Icon'
 import { showToast } from '../components/Toast'
 import { displayName, formatDateTime } from '../format'
 import { useLocale, useT } from '../i18n'
+import { closeMotion } from '../motion'
 import { useBackLayer } from '../router'
 import { editOf, toCsv, type Snapshot } from '../sheet/grid'
 import MarkdownEditor from './MarkdownEditor'
@@ -57,10 +59,13 @@ function Frame<P>({ node, lockId, onClose, Body, save, blob, copyExt }: {
   const [asking, setAsking] = useState(false)
   const [dismissed, setDismissed] = useState<SaveStatus | null>(null)
   const [busy, setBusy] = useState(false)
-  // Back closes the editor like its close button; when it stays open to ask
-  // about unsaved changes, it gets a new entry in history.
+  // Keep the editor beneath its confirmation (and above the viewer) while
+  // the asynchronous close runs. A successful close removes the entry.
   const [layer, setLayer] = useState(0)
-  useBackLayer(true, () => void close().then((closed) => closed || setLayer((k) => k + 1)), layer)
+  useBackLayer(true, () => {
+    flushSync(() => setLayer((k) => k + 1))
+    void close()
+  }, layer)
   const root = useRef<HTMLDivElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
   const renaming = useRef<Promise<unknown>>(Promise.resolve())
@@ -101,19 +106,21 @@ function Frame<P>({ node, lockId, onClose, Body, save, blob, copyExt }: {
     )
   }
 
+  const finish = (saved: Node) => closeMotion(root.current, () => onClose(saved), 'translateY(40px)')
+
   // close saves first; when that fails it asks before dropping the changes.
   // It reports whether the editor closed.
   async function close(): Promise<boolean> {
-    if (busy) return false
+    if (busy || root.current?.inert) return false
     if (!session) {
-      onClose(node)
+      finish(node)
       return true
     }
     setBusy(true)
     await renaming.current
     const timeout = new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))
     if (await Promise.race([session.flush(), timeout])) {
-      onClose(session.node)
+      finish(session.node)
       return true
     }
     setBusy(false)
@@ -127,7 +134,7 @@ function Frame<P>({ node, lockId, onClose, Body, save, blob, copyExt }: {
     try {
       const c = await saveCopy(current, t('editor.copyName', { name: displayName(current) }) + (copyExt ?? ext), blob(unsaved))
       showToast(t('editor.copySaved', { name: c.name }))
-      onClose(session.node)
+      finish(session.node)
     } catch (err) {
       showToast(errorText(t, err), { error: true })
       setBusy(false)
@@ -236,7 +243,10 @@ function Frame<P>({ node, lockId, onClose, Body, save, blob, copyExt }: {
           <p className="modal__body">{t('editor.closeBody')}</p>
           <div className="modal__foot">
             <button type="button" className="btn" onClick={() => setAsking(false)}>{t('editor.keepEditing')}</button>
-            <button type="button" className="btn btn--danger-solid" onClick={() => onClose(session?.node ?? node)}>
+            <button type="button" className="btn btn--danger-solid" onClick={() => {
+              setAsking(false)
+              finish(session?.node ?? node)
+            }}>
               {t('editor.closeAnyway')}
             </button>
           </div>

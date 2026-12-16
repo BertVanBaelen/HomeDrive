@@ -51,6 +51,8 @@ func (s *Server) handleBatchNodes(w http.ResponseWriter, r *http.Request) {
 	ids := s.files.OrderBatchIDs(ctx, uid, req.IDs, req.Op == "restore")
 	done := make([]string, 0, len(ids))
 	skipped := make([]map[string]string, 0)
+	var affectedParentIDs []string
+	parents := make(map[string]bool)
 	for _, id := range ids {
 		var err error
 		switch req.Op {
@@ -61,7 +63,12 @@ func (s *Server) handleBatchNodes(w http.ResponseWriter, r *http.Request) {
 		case "trash":
 			err = s.files.Trash(ctx, uid, id)
 		case "restore":
-			_, err = s.files.Restore(ctx, uid, id)
+			n, restoreErr := s.files.Restore(ctx, uid, id)
+			err = restoreErr
+			if err == nil && !parents[n.ParentID] {
+				parents[n.ParentID] = true
+				affectedParentIDs = append(affectedParentIDs, n.ParentID)
+			}
 		case "deleteForever":
 			err = s.files.DeleteForever(ctx, uid, id)
 		}
@@ -78,7 +85,11 @@ func (s *Server) handleBatchNodes(w http.ResponseWriter, r *http.Request) {
 			s.accounts.Audit(ctx, uid, ClientIP(ctx).String(), "deleted_forever", id)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"done": done, "skipped": skipped})
+	result := map[string]any{"done": done, "skipped": skipped}
+	if len(affectedParentIDs) > 0 {
+		result["affectedParentIds"] = affectedParentIDs
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // errorCode is the stable code fail would answer for err; unexpected errors

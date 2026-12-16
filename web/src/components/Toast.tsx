@@ -40,10 +40,17 @@ export function Toast() {
   )
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => set(null), toast.undo || toast.action ? 6000 : 3500)
+    const timer = setTimeout(() => {
+      if (current === toast) set(null)
+    }, toast.undo || toast.action ? 6000 : 3500)
     return () => clearTimeout(timer)
   }, [toast])
   if (!toast) return null
+  const invoke = (run: () => void) => {
+    if (current !== toast) return
+    set(null)
+    run()
+  }
   return (
     <div role="status" key={toast.id} className={'toast' + (toast.error ? ' toast--error' : '')}>
       {toast.error ? (
@@ -56,12 +63,12 @@ export function Toast() {
       )}
       <span>{toast.message}</span>
       {toast.undo && (
-        <button type="button" onClick={() => { toast.undo!(); set(null) }}>
+        <button type="button" onClick={() => invoke(toast.undo!)}>
           {t('toast.undo')}
         </button>
       )}
       {toast.action && (
-        <button type="button" onClick={() => { toast.action!.run(); set(null) }}>
+        <button type="button" onClick={() => invoke(toast.action!.run)}>
           {toast.action.label}
         </button>
       )}

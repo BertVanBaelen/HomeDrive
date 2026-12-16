@@ -34,3 +34,31 @@ export function clampPan(view: View, picture: { w: number; h: number }, stage: {
   const clamp = (v: number, m: number) => (m ? Math.max(-m, Math.min(m, v)) : 0)
   return { scale: view.scale, x: clamp(view.x, mx), y: clamp(view.y, my) }
 }
+
+type Bounds = { left: number; right: number; top: number; bottom: number }
+
+export function mostVisiblePage(count: number, pageAt: (index: number) => Bounds, viewport: Bounds): number | undefined {
+  // PDF pages are stacked without overlap. Skip offscreen pages above the viewport.
+  let first = 0
+  let end = count
+  while (first < end) {
+    const middle = Math.floor((first + end) / 2)
+    if (pageAt(middle).bottom <= viewport.top) first = middle + 1
+    else end = middle
+  }
+
+  let best: number | undefined
+  let largest = 0
+  for (let i = first; i < count; i++) {
+    const p = pageAt(i)
+    if (p.top >= viewport.bottom) break
+    const width = Math.min(p.right, viewport.right) - Math.max(p.left, viewport.left)
+    const height = Math.min(p.bottom, viewport.bottom) - Math.max(p.top, viewport.top)
+    const area = Math.max(0, width) * Math.max(0, height)
+    if (area > largest) {
+      best = i
+      largest = area
+    }
+  }
+  return best
+}
