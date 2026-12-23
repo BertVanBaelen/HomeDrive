@@ -7,6 +7,7 @@ import './styles/app.css'
 import './styles/pages.css'
 import './styles/versions.css'
 import './styles/editor.css'
+import './styles/fill.css'
 import { App } from './App'
 
 // Service workers need a secure context (HTTPS or localhost).

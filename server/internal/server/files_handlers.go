@@ -229,8 +229,26 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		// Conflict says what to do when the name is taken: keep both
 		// (default), ask, or replace the file's contents.
 		Conflict string `json:"conflict"`
+		// ReplaceID is the file the user is editing, under the lock in
+		// X-Lock-Id, whose contents (at IfVersion) this upload replaces.
+		// Of the other fields only the size counts then.
+		ReplaceID string `json:"replaceId"`
+		IfVersion string `json:"ifVersion"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.ReplaceID != "" {
+		if !s.editAllowed(w, r) {
+			return
+		}
+		u, err := s.files.CreateEditUpload(r.Context(), currentUser(r.Context()).ID, req.ReplaceID, lockID(r), req.IfVersion, req.Size)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		s.audit(r, "upload.replace", u.Replaces)
+		writeJSON(w, http.StatusCreated, u)
 		return
 	}
 	conflict := files.Conflict(req.Conflict)

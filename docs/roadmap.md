@@ -53,7 +53,7 @@ Not in v2: storage quotas, disk health and RAID status, public links that allow 
 
 ## v3
 
-Status 2026-12-15: usability WP1–WP8 are implemented in the worktree, not released. WP9 (PDF fill and sign) is deferred and unimplemented. See the [work plan](v3-ux-plan.md#implementation-status--2026-12-15) and [handoff](v3-handoff.md) for verification and remaining release checks.
+Status 2026-12-23: usability WP1–WP9 are implemented, not released. WP9 (PDF fill and sign) is on its own branch, `v3/wp9-fill-sign-pdf`. See the [work plan](v3-ux-plan.md#implementation-status--2026-12-15) and [handoff](v3-handoff.md) for verification and remaining release checks.
 
 - `homedrive restore <backup folder> [snapshot]`: rebuild a working installation from a backup, offline, after the data disk or the state dir is lost. It writes the database snapshot (newest by default) to the state dir and copies the referenced objects into an empty `data_path`. The instance ID stays the same, so the data folder and backup folder markers keep matching. It refuses a non-empty target and lists files whose contents are missing from the backup. Documented in `DOCS.md` together with moving the data folder to another drive (copy the folder with its `.homedrive` marker, change `data_path`), which already works without a restore.
 - **Your own name** ([design](architecture.md#app-name-v3)): the option `app_name` (for example "Van Baelen Drive") replaces "Homedrive" almost everywhere: pages, browser tabs, the installed app, emails and push notifications. Next to the logo, "Homedrive" stays as a small gray line under the name. Without the option everything stays "Homedrive".
@@ -75,7 +75,7 @@ Status 2026-12-15: usability WP1–WP8 are implemented in the worktree, not rele
   6. **Zoom in the viewer** ([design](architecture.md#viewer-zoom-v3)): only the photo, PDF or text zooms, not the page; pinch, double-tap, Ctrl + wheel and a zoom bar; sharp PDFs; swipe to the next file on phones.
   7. **Back button** ([design](architecture.md#back-button-and-history-v3)): back closes what is open first, always ends on Home in the installed app, and on Home asks before closing.
   8. **Right-click menu** ([design](architecture.md#right-click-menu-v3)) on computers, with keyboard shortcuts (Enter, F2, Delete, Alt+Enter, Ctrl+A).
-  9. **Fill in and sign PDFs — deferred** ([design](architecture.md#fill-in-and-sign-pdfs-v3)): fill in a PDF's form fields, and place text, a date, ✓, ✗, a signature or initials on any PDF. The signature is drawn or typed and kept with the account for every device. Saving writes it into the page as a new version of the file (the empty form stays in *Versions* for the retention days); people who can only view the PDF save a filled-in copy in My Files. A picture on the page, not a digital signature with eID or itsme.
+  9. **Fill in and sign PDFs** ([design](architecture.md#fill-in-and-sign-pdfs-v3)): fill in a PDF's form fields, and place text, a date, ✓, ✗, a signature or initials on any PDF. The signature is drawn or typed and kept with the account for every device. Saving writes it into the page as a new version of the file (the empty form stays in *Versions* for the retention days); people who can only view the PDF save a filled-in copy in My Files. A picture on the page, not a digital signature with eID or itsme.
 
 Not in v3 (left out of the mockups): disk health (SMART) and RAID, the approximate location of a sign-in, a "weeks left" estimate, and clean-up suggestions the Storage page doesn't have.
 

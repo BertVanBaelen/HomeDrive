@@ -185,6 +185,8 @@ var apiErrors = []struct {
 	{accounts.ErrMailFailed, http.StatusBadGateway, "mail_failed"},
 	{accounts.ErrInvalidRole, http.StatusBadRequest, "invalid_role"},
 	{accounts.ErrWrongPassword, http.StatusForbidden, "wrong_password"},
+	{accounts.ErrInvalidSignature, http.StatusBadRequest, "invalid_signature"},
+	{accounts.ErrNoSignatureKind, http.StatusNotFound, "not_found"},
 	{accounts.ErrTooManyDevices, http.StatusConflict, "too_many_devices"},
 	{accounts.ErrInvalidHAUsername, http.StatusBadRequest, "invalid_ha_username"},
 	{accounts.ErrHAUsernameTaken, http.StatusConflict, "ha_username_taken"},

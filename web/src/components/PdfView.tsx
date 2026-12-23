@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { AnnotationMode, getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { useT } from '../i18n'
 import { mostVisiblePage } from '../zoom'
@@ -19,8 +19,15 @@ const maxCanvasPixels = 16_000_000
 
 // PdfView shows every page of a PDF, one below the other, with a zoom bar.
 // Pages are drawn when they come near the screen, sharp at every zoom.
-// Zooming keeps the point under the pointer (or the middle) in place.
-export default function PdfView({ url }: { url: string }) {
+// Zooming keeps the point under the pointer (or the middle) in place. With
+// an overlay (to fill the PDF in) that is laid over every page drawn, and
+// form fields are left to it; scale is the page's size to its own points.
+export default function PdfView({ url, overlay, onOpen, onFail }: {
+  url: string
+  overlay?: (page: PDFPageProxy, scale: number) => ReactNode
+  onOpen?: (doc: PDFDocumentProxy) => void
+  onFail?: (err: unknown) => void
+}) {
   const t = useT()
   const { shown, reveal } = useZoomControls()
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
@@ -31,11 +38,21 @@ export default function PdfView({ url }: { url: string }) {
   const zoomRef = useRef(1)
   const [page, setPage] = useState(1)
   const anchor = useRef<{ x: number; y: number; ratio: number } | null>(null)
+  const tell = useRef({ onOpen, onFail })
+  tell.current = { onOpen, onFail }
 
   useEffect(() => {
     let live = true
     const task = getDocument({ url, withCredentials: true })
-    task.promise.then((doc) => live && setDoc(doc), () => live && setFailed(true))
+    task.promise.then((doc) => {
+      if (!live) return
+      setDoc(doc)
+      tell.current.onOpen?.(doc)
+    }, (err) => {
+      if (!live) return
+      setFailed(true)
+      tell.current.onFail?.(err)
+    })
     return () => {
       live = false
       task.destroy()
@@ -160,7 +177,7 @@ export default function PdfView({ url }: { url: string }) {
         {!doc && !failed && <p className="pdf__loading">{t('loading')}</p>}
         {doc &&
           laidOut &&
-          Array.from({ length: doc.numPages }, (_, i) => <PdfPage key={i} doc={doc} n={i + 1} width={pageWidth} />)}
+          Array.from({ length: doc.numPages }, (_, i) => <PdfPage key={i} doc={doc} n={i + 1} width={pageWidth} overlay={overlay} />)}
       </div>
       {doc && (
         <div className={'zoom-bar pdf__zoom' + (shown ? ' zoom-bar--shown' : '')} role="group" aria-label={t('zoom.label')}>
@@ -175,12 +192,19 @@ export default function PdfView({ url }: { url: string }) {
   )
 }
 
-function PdfPage({ doc, n, width }: { doc: PDFDocumentProxy; n: number; width: number }) {
+function PdfPage({ doc, n, width, overlay }: {
+  doc: PDFDocumentProxy
+  n: number
+  width: number
+  overlay?: (page: PDFPageProxy, scale: number) => ReactNode
+}) {
   const t = useT()
   const canvas = useRef<HTMLCanvasElement>(null)
   const drawn = useRef(false)
   const [ratio, setRatio] = useState(1.414) // A4 until the page says otherwise
   const [visible, setVisible] = useState(n <= 2)
+  const [shown, setShown] = useState<{ page: PDFPageProxy; width: number } | null>(null)
+  const filling = !!overlay
 
   useEffect(() => {
     const el = canvas.current
@@ -201,6 +225,7 @@ function PdfPage({ doc, n, width }: { doc: PDFDocumentProxy; n: number; width: n
         if (cancelled || !canvas.current) return
         const base = page.getViewport({ scale: 1 })
         setRatio(base.height / base.width)
+        setShown({ page, width: base.width })
         let scale = (width / base.width) * (window.devicePixelRatio || 1)
         const pixels = base.width * base.height * scale * scale
         if (pixels > maxCanvasPixels) scale *= Math.sqrt(maxCanvasPixels / pixels)
@@ -208,7 +233,7 @@ function PdfPage({ doc, n, width }: { doc: PDFDocumentProxy; n: number; width: n
         const el = canvas.current
         el.width = Math.floor(viewport.width)
         el.height = Math.floor(viewport.height)
-        const render = page.render({ canvas: el, viewport })
+        const render = page.render({ canvas: el, viewport, annotationMode: filling ? AnnotationMode.ENABLE_FORMS : AnnotationMode.ENABLE })
         task = render
         render.promise.catch(() => {})
         drawn.current = true
@@ -219,10 +244,16 @@ function PdfPage({ doc, n, width }: { doc: PDFDocumentProxy; n: number; width: n
       clearTimeout(timer)
       task?.cancel()
     }
-  }, [doc, n, width, visible])
+  }, [doc, n, width, visible, filling])
 
-  return (
-    <canvas ref={canvas} className="pdf__page" aria-label={t('viewer.pdfPage', { n })} role="img"
-      style={{ width: `${width}px`, height: `${Math.round(width * ratio)}px` }} />
+  const style = { width: `${width}px`, height: `${Math.round(width * ratio)}px` }
+  const picture = (
+    <canvas ref={canvas} className={overlay ? undefined : 'pdf__page'} aria-label={t('viewer.pdfPage', { n })} role="img" style={style} />
   )
+  return overlay ? (
+    <div className="pdf__page" style={style}>
+      {picture}
+      {shown && overlay(shown.page, width / shown.width)}
+    </div>
+  ) : picture
 }

@@ -62,10 +62,13 @@ func TypeOf(n Node) string {
 const (
 	MaxTextFile  = 1 << 20
 	MaxSheetFile = 5 << 20
+	// MaxPDFFile is what a browser can still fill in; it does the work.
+	MaxPDFFile = 50 << 20
 )
 
 // EditorOf says which editor the app has for a file: "markdown", "text",
-// "sheet", or "" when there is none or the file is too big for it. It is
+// "sheet", "pdf" (fill in and sign), or "" when there is none or the file
+// is too big for it. It is
 // the one place that decides what can be edited.
 func EditorOf(name string, size int64) string {
 	ext, editor, limit := strings.ToLower(path.Ext(name)), "text", int64(MaxTextFile)
@@ -74,6 +77,8 @@ func EditorOf(name string, size int64) string {
 		editor, limit = "sheet", MaxSheetFile
 	case ext == ".md":
 		editor = "markdown"
+	case ext == ".pdf":
+		editor, limit = "pdf", MaxPDFFile
 	case ext == ".csv", kind == "text", kind == "code":
 	default:
 		return ""

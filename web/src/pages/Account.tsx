@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, type SessionInfo, type User } from '../api'
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { api, type SessionInfo, type Signature, type SignatureKind, type User } from '../api'
 import { errorText } from '../components/Dialogs'
 import { Icon, icons } from '../components/Icon'
 import { SelectField } from '../components/Select'
@@ -9,6 +9,9 @@ import { detectLocale, translator, useLocale, useT, type Translate } from '../i1
 import { HomeAssistantAccount } from './HomeAssistant'
 import { Field } from './Login'
 import { ShortcutDevices } from './Shortcut'
+
+// Brings its handwriting font along.
+const SignatureSheet = lazy(() => import('../pdf/SignatureSheet'))
 
 // deviceName turns a user agent into "Chrome on Windows".
 export function deviceName(ua: string, t: Translate): string {
@@ -43,6 +46,7 @@ export function Account({ user, onUser }: { user: User; onUser: (u: User) => voi
       <h1>{t('account.title')}</h1>
       <Profile user={user} onUser={onUser} />
       <Password user={user} />
+      <Signatures />
       <HomeAssistantAccount haOnly={!!user.haOnly} />
       <Devices />
       <ShortcutDevices />
@@ -163,6 +167,57 @@ function Password({ user }: { user: User }) {
           </button>
         </div>
       </form>
+    </section>
+  )
+}
+
+// Signatures shows the signature and initials kept for signing PDFs.
+function Signatures() {
+  const t = useT()
+  const [saved, setSaved] = useState<Signature[] | null>(null)
+  const [making, setMaking] = useState<SignatureKind | null>(null)
+
+  const load = useCallback(() => {
+    api.signatures().then(setSaved, (err) => showToast(errorText(t, err), { error: true }))
+  }, [t])
+  useEffect(load, [load])
+
+  async function remove(kind: SignatureKind) {
+    try {
+      await api.deleteSignature(kind)
+      load()
+      showToast(t('pdf.deleted'))
+    } catch (err) {
+      showToast(errorText(t, err), { error: true })
+    }
+  }
+
+  return (
+    <section className="panel" aria-labelledby="signature-title">
+      <h2 id="signature-title">{t('pdf.signature')}</h2>
+      <p className="panel__body">{t('pdf.accountBody')}</p>
+      {saved && (['signature', 'initials'] as const).map((kind) => {
+        const s = saved.find((s) => s.kind === kind)
+        return (
+          <div key={kind} className="sigrow">
+            <span className="sigrow__name">{t(`pdf.${kind}`)}</span>
+            <span className="sigrow__picture">
+              {s ? <img src={'data:image/png;base64,' + s.png} alt={t(`pdf.your.${kind}`)} /> : t('pdf.none')}
+            </span>
+            <button type="button" className="btn btn--small" onClick={() => setMaking(kind)}>{t(s ? 'pdf.replace' : 'pdf.add')}</button>
+            {s && <button type="button" className="btn btn--small" onClick={() => remove(kind)}>{t('pdf.delete')}</button>}
+          </div>
+        )
+      })}
+      {making && (
+        <Suspense fallback={null}>
+          <SignatureSheet kind={making} replace onClose={() => setMaking(null)}
+            onUse={() => {
+              setMaking(null)
+              load()
+            }} />
+        </Suspense>
+      )}
     </section>
   )
 }

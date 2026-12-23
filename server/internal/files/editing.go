@@ -111,14 +111,36 @@ func (s *Service) idle(ctx context.Context, q querier, nodeID, userID string, al
 // checkLock is nil when lockID is the lock the user holds on the file. It
 // holds even after the lock ran out, until someone else takes the file.
 func (s *Service) checkLock(ctx context.Context, q querier, nodeID, userID, lockID string) error {
+	return s.checkLockHash(ctx, q, nodeID, userID, hashLock(lockID))
+}
+
+func (s *Service) checkLockHash(ctx context.Context, q querier, nodeID, userID, hash string) error {
 	l, err := s.lockOf(ctx, q, nodeID)
 	if err != nil {
 		return err
 	}
-	if l == nil || l.userID != userID || subtle.ConstantTimeCompare([]byte(l.hash), []byte(hashLock(lockID))) != 1 {
+	if l == nil || l.userID != userID || subtle.ConstantTimeCompare([]byte(l.hash), []byte(hash)) != 1 {
 		return ErrLockLost
 	}
 	return nil
+}
+
+// checkEdit is nil when the user may save the file they started editing at
+// version: they still hold its lock (by its hash), and nobody saved since.
+// It keeps the lock going.
+func (s *Service) checkEdit(ctx context.Context, q querier, it item, userID, lockHash, version string) error {
+	if err := s.checkLockHash(ctx, q, it.ID, userID, lockHash); err != nil {
+		return err
+	}
+	if version != it.versionID {
+		c := ConflictError{}
+		var at string
+		q.QueryRowContext(ctx, `SELECT coalesce(u.name, ''), v.created_at FROM versions v
+			LEFT JOIN users u ON u.id = v.created_by WHERE v.id = ?`, it.versionID).Scan(&c.By, &at)
+		c.At, _ = db.ParseTime(at)
+		return &c
+	}
+	return s.extendLock(ctx, q, it.ID)
 }
 
 func (s *Service) extendLock(ctx context.Context, q querier, nodeID string) error {
@@ -331,22 +353,11 @@ func (s *Service) Edit(ctx context.Context, userID, nodeID, lockID, ifMatch, kin
 	if kind == "sheet" {
 		limit = MaxSheetFile
 	}
-	if (it.Editor == "sheet") != (kind == "sheet") {
+	if it.Editor == "pdf" || (it.Editor == "sheet") != (kind == "sheet") {
 		return Node{}, ErrNotEditable
 	}
 	check := func(q querier, it item) error {
-		if err := s.checkLock(ctx, q, it.ID, userID, lockID); err != nil {
-			return err
-		}
-		if ifMatch != it.versionID {
-			c := ConflictError{}
-			var at string
-			q.QueryRowContext(ctx, `SELECT coalesce(u.name, ''), v.created_at FROM versions v
-				LEFT JOIN users u ON u.id = v.created_by WHERE v.id = ?`, it.versionID).Scan(&c.By, &at)
-			c.At, _ = db.ParseTime(at)
-			return &c
-		}
-		return s.extendLock(ctx, q, it.ID)
+		return s.checkEdit(ctx, q, it, userID, hashLock(lockID), ifMatch)
 	}
 	if err := check(s.db, it); err != nil {
 		return Node{}, err
@@ -383,7 +394,7 @@ func (s *Service) CreateFile(ctx context.Context, userID, parentID, name string,
 	if err != nil {
 		return Node{}, "", err
 	}
-	if EditorOf(name, int64(len(content))) == "" {
+	if e := EditorOf(name, int64(len(content))); e == "" || e == "pdf" {
 		return Node{}, "", ErrNotEditable
 	}
 	if _, err := s.editableFolder(ctx, s.db, userID, parentID); err != nil {

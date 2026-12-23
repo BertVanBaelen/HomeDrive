@@ -452,7 +452,7 @@ Mockup 2, option A: the reverse of the zoom-in. At most 420 ms, transform and op
 
 ### Fill in and sign PDFs (v3)
 
-**Status:** WP9 is deferred. This section describes the design, not implemented behavior.
+**Status:** built (WP9), not released; see the [handoff](v3-handoff.md) for what is still to be checked on real devices.
 
 Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the account), 9d A (new version).
 
@@ -462,12 +462,13 @@ Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the
 
 - People who can edit the file take its edit lock, as for the other editors; someone else's lock makes the button say "Anna is editing".
 - People who can only view it fill in a copy: it is saved in My Files (see *Saving*).
-- Read-only with a note: PDFs with a password, XFA forms, and PDFs that already carry a digital signature (writing into them would break it). Larger than 50 MB or 500 pages: read-only too, because the browser does the work.
+- Read-only with a note: PDFs with a password, XFA forms, and PDFs that already carry a digital signature (writing into them would break it; a signature field that is still empty doesn't count, so a form that asks for one can be filled in). Larger than 50 MB or 500 pages: read-only too, because the browser does the work.
 
 **Filling in** (9a A).
 
 - Form fields (AcroForm text fields, check boxes, radio buttons, lists) are shown in light blue over the page and filled in where they are, with the keyboard pushing the page up so the field stays in view.
-- A toolbar at the bottom: **Text**, **Date**, **Tick** (✓), **Cross** (✗), **Sign**, **Initials**. Pick one and tap the page to place it. A placed item can be dragged, resized at its corner, edited (text, date) and deleted. Undo and redo for the session.
+- A toolbar at the bottom: **Text**, **Date**, **Tick** (✓), **Cross** (✗), **Sign**, **Initials**. Pick one and tap the page to place it; Tick and Cross stay picked for the next box. A placed item can be dragged, resized at its corner, edited (text, date) and deleted. Undo and redo for the session. With the keyboard, a tool places its item in the middle of the screen; the arrow keys move it (Shift: faster), + and − resize it, Enter edits a text and Delete removes it.
+- Text in a field gets the size the form asks for (12 points when it leaves that open), and is written smaller when it doesn't fit. Text that doesn't fit at 4 points, or has characters Inter lacks, is refused with a message: nothing filled in is ever cut off or left out silently.
 - The date is today's, written as the user's language writes it (13/11/2026 in Dutch, 11/13/2026 in English), and can be changed.
 - Closing with unsaved changes asks *Save*, *Discard* or *Keep editing*. There is no autosave: a half-filled form shouldn't become the file.
 
@@ -475,17 +476,17 @@ Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the
 
 - *Sign* (and *Initials*) opens a sheet with **Draw** and **Type**. Draw: a pad for finger, pen or mouse; the line is smoothed and gets thinner when drawn fast, like a pen. Type: the user's name (from the account, editable) in a handwriting font that ships with the app (OFL licensed, about 50 KB, loaded only by this sheet); initials are made from it too. Both become a PNG with a transparent background.
 - The signature and the initials are kept with the account: the next time *Sign* offers them right away, on every device. Account Settings → *Signature* shows them, can replace them and delete them.
-- Server: table `signatures` with `user_id`, `kind` (`signature` | `initials`), `png` and `updated_at`, in a new migration `00NN_signatures.sql` (the next free number). `GET /api/me/signatures` lists them (as data the app shows), `PUT /api/me/signatures/{kind}` stores one (`image/png`, at most 256 KB and 1600 × 600 pixels, checked by decoding it), `DELETE …` removes it. Only the owner ever gets them; changes are audited (`signature.saved`, `signature.deleted`). They are in the nightly database snapshot like the rest of the account.
+- Server: table `signatures` with `user_id`, `kind` (`signature` | `initials`), `png` and `updated_at`, in migration `0012_signatures.sql`. `GET /api/me/signatures` lists them (as data the app shows), `PUT /api/me/signatures/{kind}` stores one (`image/png`, at most 256 KB and 1600 × 600 pixels, checked by decoding it), `DELETE …` removes it. Only the owner ever gets them; changes are audited (`signature.saved`, `signature.deleted`). They are in the nightly database snapshot like the rest of the account.
 
 **Saving** (9d A).
 
 - *Save* writes everything **into the page** (flattened): field values, placed text, dates, marks and signature images become page content and the form fields are removed, so the result looks the same in every app and can't be changed by accident.
 - For people who can edit, the result becomes a **new version** of the file: same name, ID, description, shares, link and stars. The sheet says "The filled-in PDF becomes the file. The empty one stays in Versions for N days" (N is `backup_retention_days`). The empty form can be restored or downloaded from *Versions* until then; after that only the filled-in one is left.
-- The save goes through the chunked upload route, because a PDF can be bigger than Cloudflare's 100 MB request limit: `POST /api/uploads` gets `replaceId` and `ifVersion` and the lock in `X-Lock-Id`. It is checked when the upload is created and again on completion, with the same answers as a text save: `lock_lost` (409) and `edit_conflict` (412, with who changed it and when). On a conflict the app offers *Save as a copy* next to it.
+- The save goes through the chunked upload route, because a PDF can be bigger than Cloudflare's 100 MB request limit: `POST /api/uploads` gets `replaceId` and `ifVersion` and the lock in `X-Lock-Id`. It is checked when the upload is created and again on completion, with the same answers as a text save: `lock_lost` (409) and `edit_conflict` (412, with who changed it and when). Such an upload only ever becomes a version of that file: when the file is gone it fails, instead of turning into a new file. On a conflict the app offers *Save as a Copy* next to it.
 - People who can only view it save **a copy in My Files**: `<name> (filled in).pdf`, or `(signed)` when it has a signature; a taken name gets `(2)`.
 - Thumbnails and previews follow the new version as for any upload.
 
-**How.** pdf.js keeps showing the pages; `page.getAnnotations()` gives the fields and their places. The PDF is written in the browser with pdf-lib (its maintained fork `@cantoo/pdf-lib`, chosen at the start of the work) and `@pdf-lib/fontkit`, lazy-loaded with this editor: it fills the fields, draws the placed items (text in an embedded subset of Inter, so every character the app can show can be written), embeds the signature PNGs and flattens. Coordinates are kept in PDF points per page, so page rotation and zoom don't move anything. The server only stores the result, as for any upload; it never parses the PDF except for thumbnails, as today (poppler, sandboxed).
+**How.** pdf.js keeps showing the pages; `page.getAnnotations()` gives the fields and their places. The PDF is written in the browser with pdf-lib (its maintained fork `@cantoo/pdf-lib`) and `@cantoo/fontkit`, loaded on the first save (about 400 KB compressed): it fills the fields, draws the placed items (text in an embedded subset of Inter), embeds the signature PNGs and flattens. The original `@pdf-lib/fontkit` doesn't work with the fork, and fontkit can't make a subset of a WOFF2 font, so Inter comes along once more as a TTF (`@expo-google-fonts/inter`, 342 KB, fetched on save). Flattening is our own (`web/src/pdf/write.ts`): pdf-lib's puts field pictures that are scaled, turned or shifted in the wrong place. Coordinates are kept in PDF points per page, so page rotation and zoom don't move anything. The server only stores the result, as for any upload; it never parses the PDF except for thumbnails, as today (poppler, sandboxed).
 
 ## 5. Authentication
 
@@ -572,7 +573,7 @@ Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the
   POST   /api/admin/homeassistant/users         {email, name, haUsername, locale, driveIds} → Home Assistant user (§5)   admin
   POST   /api/me/password-link                  a Home Assistant user emails themselves a link to choose a password
   ```
-- **Planned WP9 endpoints (not implemented):**
+- **Fill in and sign endpoints (v3):**
 
   ```
   POST   /api/uploads                           v2, plus replaceId and ifVersion (with X-Lock-Id) for a filled-in PDF   can edit
@@ -652,6 +653,6 @@ docker-compose.example.yml
 docs/                  architecture, security, roadmap
 ```
 
-Stack: Go (standard library HTTP, `modernc.org/sqlite` — pure Go, so cross-compiling needs no C toolchain), React + TypeScript + Vite, self-hosted Inter font, Heroicons, pdf.js. v2 adds TipTap with `tiptap-markdown` (Markdown editor), a capped `.xlsx` reader/writer and formula evaluator on the server (`internal/sheet`, excelize only for blank workbooks) with the same small formula engine in TypeScript, and libvips, ffmpeg and poppler as sandboxed subprocesses for thumbnails. v3 adds `marked` as a direct dependency (already in the bundle through TipTap) for the Markdown preview, and for filling in and signing PDFs pdf-lib (`@cantoo/pdf-lib`), `@pdf-lib/fontkit` and a handwriting font, all loaded only by that editor.
+Stack: Go (standard library HTTP, `modernc.org/sqlite` — pure Go, so cross-compiling needs no C toolchain), React + TypeScript + Vite, self-hosted Inter font, Heroicons, pdf.js. v2 adds TipTap with `tiptap-markdown` (Markdown editor), a capped `.xlsx` reader/writer and formula evaluator on the server (`internal/sheet`, excelize only for blank workbooks) with the same small formula engine in TypeScript, and libvips, ffmpeg and poppler as sandboxed subprocesses for thumbnails. v3 adds `marked` as a direct dependency (already in the bundle through TipTap) for the Markdown preview, and for filling in and signing PDFs pdf-lib (`@cantoo/pdf-lib`), `@cantoo/fontkit`, Inter as a TTF and the handwriting font Caveat, all loaded only by that editor.
 
 UI languages: English and Dutch, chosen from the browser language, switchable per user.
