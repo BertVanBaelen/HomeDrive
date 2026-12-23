@@ -25,12 +25,13 @@ let session: {
   request: number
   views: Map<string, FolderView>
   denials: Map<string, FolderDenial>
+  changes: Map<string, FolderView>
   listeners: Set<() => void>
 } | null = null
 
 export function setFolderSession(id: string | null) {
   if (id === (session?.id ?? null)) return
-  session = id === null ? null : { id, request: 0, views: new Map(), denials: new Map(), listeners: new Set() }
+  session = id === null ? null : { id, request: 0, views: new Map(), denials: new Map(), changes: new Map(), listeners: new Set() }
   transitions = new WeakMap()
 }
 
@@ -38,7 +39,13 @@ export function getFolderDenial(folderId: string): FolderDenial | undefined {
   return session?.denials.get(folderId)
 }
 
-export function subscribeFolderDenial(listener: () => void) {
+// The last view in which the rights differed from an earlier one: that
+// earlier one is outdated, also where it is on screen.
+export function getFolderChange(folderId: string): FolderView | undefined {
+  return session?.changes.get(folderId)
+}
+
+export function subscribeFolderAccess(listener: () => void) {
   const listeners = session?.listeners
   listeners?.add(listener)
   return () => { listeners?.delete(listener) }
@@ -102,6 +109,8 @@ export async function loadFolderView(folderId: string, key: SortKey, desc: boole
     }
     if (changed) {
       for (const [key, cached] of siblings) if (cached.request < request) views.delete(key)
+      if (request > (owner.changes.get(folderId)?.request ?? 0)) owner.changes.set(folderId, view)
+      owner.listeners.forEach((listener) => listener())
     }
     if (!superseded && isCurrent()) {
       views.delete(k)

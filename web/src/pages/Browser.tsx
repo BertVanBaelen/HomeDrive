@@ -41,7 +41,7 @@ import { displayName, formatWhen } from '../format'
 import { plural, useLocale, useT, type Translate } from '../i18n'
 import { canDeleteForever } from '../itemMenu'
 import { beforeNavigation, drivePath, folderPath, navigate, parseRoute, useNavigation, usePath, type ListName, type Route } from '../router'
-import { captureFolderEntry, captureFolderReturn, getFolderDenial, loadFolderView, playFolderMotion, subscribeFolderDenial, takePrefetched } from '../motion'
+import { captureFolderEntry, captureFolderReturn, getFolderChange, getFolderDenial, loadFolderView, playFolderMotion, subscribeFolderAccess, takePrefetched } from '../motion'
 import { addUploads, onBatchDone } from '../uploads'
 import { fromFolderInput, readDropped, UploadLimit } from '../uploadTree'
 import { StorageView } from './Storage'
@@ -358,10 +358,14 @@ function FolderView({
   const { view, setView, sort, setSort } = useViewPrefs()
   // A visited folder can render before its background refresh resolves.
   const [folder, setFolder] = useState(() => takePrefetched(folderId, sort.key, sort.desc))
-  const denial = useSyncExternalStore(subscribeFolderDenial, () => getFolderDenial(folderId))
-  const blocked = denial && denial.request >= (folder?.request ?? 0) ? denial : undefined
-  const details = blocked ? null : folder?.details ?? null
-  const items = blocked ? null : folder?.items ?? null
+  const denial = useSyncExternalStore(subscribeFolderAccess, () => getFolderDenial(folderId))
+  // A request from an earlier visit can still report other rights: show that
+  // view until this page's own refresh, not the outdated edit controls.
+  const changed = useSyncExternalStore(subscribeFolderAccess, () => getFolderChange(folderId))
+  const latest = folder && changed && changed.request > folder.request ? changed : folder
+  const blocked = denial && denial.request >= (latest?.request ?? 0) ? denial : undefined
+  const details = blocked ? null : latest?.details ?? null
+  const items = blocked ? null : latest?.items ?? null
   const [quick, setQuick] = useState<Located[]>([])
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<string | null>(null)

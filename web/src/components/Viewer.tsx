@@ -67,9 +67,11 @@ export function Viewer({
   const contentUrl = useContentUrl()
   const [info, setInfo] = useState(false)
   const phone = usePhone()
-  const phoneInfo = showInfo && info && phone
   const infoButton = useRef<HTMLButtonElement>(null)
   const [editing, setEditing] = useState<{ node: Node; lockId: string } | null>(null)
+  // Not while editing: when the window gets narrow then, Info would come
+  // above the editor for Back.
+  const phoneInfo = showInfo && info && phone && !editing
   const [textZoom, setTextZoom] = useState(1)
   const [mdView, setMdView] = useState<'page' | 'source'>(() => {
     try {
