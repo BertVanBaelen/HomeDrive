@@ -11,15 +11,28 @@
   import { openBackLayer } from '../src/router'
 
   const output = document.querySelector('output')
-  const phone = new URLSearchParams(location.search).has('phone')
+  // Open it as is in a wide window, with ?phone in a narrow one, and with
+  // ?resize to go from wide to narrow while the editor is open.
+  const params = new URLSearchParams(location.search)
+  const phone = params.has('phone')
+  const resize = params.has('resize')
+  const media = Object.assign(new EventTarget(), { matches: false })
+  if (resize) {
+    window.matchMedia = () => media
+    window.fetch = async (path, init) => path.endsWith('/lock')
+      ? Response.json(init?.method === 'POST' ? { lockId: 'lock' } : null)
+      : path.endsWith('/content') ? new Response('text') : Response.json({ node: file, drive: {}, path: [] })
+  }
   const file = {
     id: 'file', name: 'example.zip', driveId: 'drive', kind: 'file', type: 'archive',
     size: 1, createdAt: '2026-01-01T00:00:00Z', modifiedAt: '2026-01-01T00:00:00Z', starred: false,
+    ...(resize && { name: 'example.txt', type: 'text', editor: 'text' }),
   }
   function Fixture() {
     const [open, setOpen] = useState(true)
     return open && createElement(Viewer, {
       files: [file], index: 0, location: 'Folder', onIndex() {}, onClose: () => setOpen(false),
+      onSaved: resize ? () => {} : undefined,
     })
   }
   function check(value, message) {
@@ -44,7 +57,21 @@
     const info = viewer().querySelector('button[aria-pressed]')
     info.click()
     await until(drawer, 'Info panel did not open')
-    if (phone) {
+    if (resize) {
+      viewer().querySelector('.dark-btn--label').click()
+      await until(() => document.querySelector('.editor') && token() !== viewerToken, 'The editor did not open')
+      const editorToken = token()
+      media.matches = true
+      media.dispatchEvent(new Event('change'))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      check(token() === editorToken, 'Info went above the editor when the window got narrow')
+      history.back()
+      await until(() => !document.querySelector('.editor'), 'Back did not close the editor')
+      check(drawer(), 'Back closed Info along with the editor')
+      await until(() => token() !== viewerToken && token() !== editorToken, 'Info did not register after the editor')
+      history.back()
+      await until(() => !drawer() && token() === viewerToken, 'Back did not dismiss Info')
+    } else if (phone) {
       await until(() => token() !== viewerToken, 'Phone Info did not register above viewer')
       const drawerToken = token()
       const removeTop = openBackLayer(() => removeTop())

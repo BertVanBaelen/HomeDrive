@@ -153,6 +153,31 @@ test('a late success cannot recache permissions contradicted by a newer sort', a
   assert.equal(read('parent', 'size')?.details.drive.role, 'viewer')
 })
 
+test('a view already on screen is outdated once an earlier refresh reports other rights', async () => {
+  await refresh('parent')
+  const shown = read('parent')!
+  let told = 0
+  const stop = motion.subscribeFolderAccess(() => { told++ })
+  let finish!: (response: Response) => void
+  globalThis.fetch = async (path) => String(path).endsWith('/parent')
+    ? new Promise((resolve) => { finish = resolve })
+    : Response.json(data(String(path)))
+  // Started on the previous visit, so the page no longer waits for it.
+  const earlier = motion.loadFolderView('parent', 'name', false, () => false)
+  assert.equal(motion.getFolderChange('parent'), undefined)
+  finish(Response.json({ ...details('parent'), drive: { ...details('parent').drive, role: 'viewer' } }))
+  await earlier
+  const change = motion.getFolderChange('parent')!
+  assert.ok(change.request > shown.request)
+  assert.equal(change.details.drive.role, 'viewer')
+  assert.equal(told, 1)
+  // The page's own refresh is newer, and other folders are left alone.
+  globalThis.fetch = async (path) => Response.json(data(String(path)))
+  assert.ok((await refresh('parent')).request > change.request)
+  assert.equal(motion.getFolderChange('unrelated'), undefined)
+  stop()
+})
+
 test('403 refresh evicts every sort of the denied folder, but not another folder', async () => {
   await refresh('parent')
   await refresh('parent', 'size')

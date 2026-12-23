@@ -18,7 +18,7 @@ The security-summary commit `37deb04` remains on `v3/development`; it is not in 
 
 | Check | Result |
 |---|---|
-| `npm run typecheck`, `npm test`, `npm run build` | Passed; 228 tests, 0 failures. |
+| `npm run typecheck`, `npm test`, `npm run build` | Passed; 229 tests, 0 failures. |
 | `go vet ./...`, `go test ./...` | Passed, all packages. |
 | `staticcheck`, `gosec`, `npm audit` | Clean, with the exclusions CI uses for `gosec`; `npm audit` for the packages that ship. |
 | Browser, on a local instance (Chromium, 375 and 1280 px wide) | Filled in a form with every field type and placed a date, text and a drawn signature; saved, reopened, and the empty form was in the list of versions. A user with view access saved a signed copy, in Dutch, with the keyboard and a typed signature. A password, a digital signature and a file changed meanwhile gave their notes. |
