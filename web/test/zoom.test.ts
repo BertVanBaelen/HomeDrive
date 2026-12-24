@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { clampPan, clampZoom, fit, zoomAtPoint } from '../src/zoom.ts'
+import { clampPan, clampZoom, fit, mostVisiblePage, zoomAtPoint } from '../src/zoom.ts'
 
 test('zoom is clamped and stays finite', () => {
   assert.equal(clampZoom(-1), 1)
@@ -38,4 +38,27 @@ test('a zoomed picture covers the stage where it is larger, and stays centred wh
   // 3×: 2400×1200, taller than the stage: no empty band at the top or bottom.
   assert.deepEqual(clampPan({ scale: 3, x: 0, y: 500 }, pic, stage), { scale: 3, x: 0, y: 150 })
   assert.deepEqual(clampPan({ scale: 1, x: 50, y: 20 }, pic, stage), fit)
+})
+
+test('the PDF page indicator follows the largest visible area, not the first visible page', () => {
+  const pages = [
+    { left: 0, right: 600, top: 0, bottom: 600 },
+    { left: 0, right: 600, top: 620, bottom: 1520 },
+    { left: 0, right: 600, top: 1540, bottom: 2000 },
+  ]
+  const viewport = { left: 100, right: 600, top: 500, bottom: 1000 }
+  assert.equal(mostVisiblePage(pages.length, (i) => pages[i], viewport), 1)
+  assert.equal(mostVisiblePage(pages.length, (i) => pages[i], { ...viewport, top: 1400, bottom: 1900 }), 2)
+})
+
+test('PDF page visibility accounts for horizontal clipping, ties, and scroll beyond the pages', () => {
+  const pages = [
+    { left: 0, right: 300, top: 0, bottom: 300 },
+    { left: 0, right: 200, top: 320, bottom: 640 },
+  ]
+  const find = (left: number, top: number, bottom: number) =>
+    mostVisiblePage(pages.length, (i) => pages[i], { left, right: 350, top, bottom })
+  assert.equal(find(150, 200, 550), 0) // page 2 is taller in view, but mostly clipped
+  assert.equal(find(150, 200, 620), 0) // same visible area; keep the earlier page
+  assert.equal(find(150, 640, 700), undefined)
 })

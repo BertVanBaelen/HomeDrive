@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useBackLayer } from '../router'
 import { Icon, icons } from './Icon'
 
 export type SelectOption<V extends string> = { value: V; label: string; hint?: string }
@@ -61,6 +62,7 @@ export function Select<V extends string>({
     setOpen(false)
     triggerRef.current?.focus()
   }
+  useBackLayer(open, hide)
   function choose(i: number) {
     hide()
     const o = options[i]
@@ -193,8 +195,7 @@ export function Select<V extends string>({
       if (e.key !== 'Escape') return
       e.stopPropagation()
       e.preventDefault()
-      setOpen(false)
-      triggerRef.current?.focus()
+      hide()
     }
     function onScroll(e: Event) {
       if (!popRef.current?.contains(e.target as globalThis.Node)) place()

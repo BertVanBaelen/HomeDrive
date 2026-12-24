@@ -132,6 +132,8 @@ type Node struct {
 	// "sheet". Neither is ever told to link visitors.
 	CanEdit bool   `json:"canEdit,omitempty"`
 	Editor  string `json:"editor,omitempty"`
+	// CanChange requires edit access to the containing folder, not just the item.
+	CanChange bool `json:"canChange,omitempty"`
 
 	versionID string
 }
@@ -389,6 +391,7 @@ func (s *Service) lookup(ctx context.Context, q querier, userID, nodeID string, 
 	if !it.live && !trashedOK {
 		return item{}, ErrNotFound
 	}
+	it.CanChange = it.changeable() == nil
 	if it.live && it.canEdit() {
 		it.markEditable()
 	}

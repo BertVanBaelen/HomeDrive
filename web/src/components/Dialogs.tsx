@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, type Drive, type Node } from '../api'
 import { displayName } from '../format'
 import { useT, type MessageKey, type Translate } from '../i18n'
@@ -26,12 +26,14 @@ export function Modal({
   subtitle,
   lead,
   onClose,
+  backLayer = true,
   children,
 }: {
   title: string
   subtitle?: string
   lead?: ReactNode
   onClose: () => void
+  backLayer?: boolean
   children: ReactNode
 }) {
   const t = useT()
@@ -39,9 +41,10 @@ export function Modal({
   const titleId = useId()
   const close = useRef(onClose)
   close.current = onClose
-  useBackLayer(true, onClose)
+  useBackLayer(backLayer, onClose)
+  const dismiss = () => backLayer ? closeBackLayer(close.current) : close.current()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const before = document.activeElement as HTMLElement | null
     const el = ref.current!
     const first = el.querySelector<HTMLElement>('input') ?? el.querySelectorAll<HTMLElement>(focusable)[1]
@@ -51,7 +54,8 @@ export function Modal({
         // A field that cancels itself with Escape (a new folder's name).
         if ((e.target as HTMLElement | null)?.closest?.('[data-own-escape]')) return
         e.stopPropagation()
-        closeBackLayer(close.current)
+        e.preventDefault()
+        dismiss()
       } else if (e.key === 'Tab') {
         const all = [...el.querySelectorAll<HTMLElement>(focusable)]
         if (!all.length) return
@@ -70,11 +74,11 @@ export function Modal({
       document.removeEventListener('keydown', onKey, true)
       before?.focus?.()
     }
-  }, [])
+  }, [backLayer])
 
   return (
     <div className="modal-wrap">
-      <button type="button" aria-label={t('common.close')} className="modal-scrim" tabIndex={-1} onClick={() => closeBackLayer(onClose)} />
+      <button type="button" aria-label={t('common.close')} className="modal-scrim" tabIndex={-1} onClick={dismiss} />
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className="modal">
         <div className="modal__head">
           {lead && <span className="modal__thumb">{lead}</span>}
@@ -82,7 +86,7 @@ export function Modal({
             <h2 id={titleId}>{title}</h2>
             {subtitle && <span>{subtitle}</span>}
           </div>
-          <button type="button" aria-label={t('common.close')} className="icon-btn" onClick={() => closeBackLayer(onClose)}>
+          <button type="button" aria-label={t('common.close')} className="icon-btn" onClick={dismiss}>
             <Icon d={icons.close} />
           </button>
         </div>

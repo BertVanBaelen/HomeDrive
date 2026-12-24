@@ -1,21 +1,22 @@
 # v3 usability: work plan
 
-## Implementation status — 2026-11-20
+## Implementation status — 2026-12-15
 
-Implemented in source and reviewed; WP9 (PDF fill and sign) is excluded from this pass. Not yet tried on Android or iPhone.
+WP1–WP8 are implemented in the worktree. WP9 (PDF fill and sign) is deferred and unimplemented; its design below is retained. Nothing has been released.
 
-| WP | State | Open |
+| WP | State | Behavior in this pass |
 |---|---|---|
-| 1 Markdown | Partly | The note says *why* the page is blocked only in general terms; the round-trip test uses a fixed set of documents, not random ones. Files the page editor would change in meaning (block markers it doesn't escape, a list numbered from 0) stay as text. A single empty paragraph and trailing newlines still need an edge-case fix. |
-| 2 History | Partly | Done: history model, trail, `goUp`/`goTop`, back layers for dialogs, the viewer and the editor. Open: launch rewrite and Home guard for the installed app, the *Close Homedrive?* sheet, back layers for the info sheet, account popover, `Select` and the drive menus, `history.test.ts`. |
-| 3 Tab bar | Partly | The tab bar and Trash work. Why + is dimmed is only a tooltip, which phones don't show. |
-| 4 Picker, Save | Done | Back from Home after saving doesn't ask to close (needs the WP2 guard). |
-| 5 Select several | Partly | Done: server batch and single-use zip links with tests, check circles with Shift ranges, Ctrl/⌘+A and Esc, the selection bar, skipped counts. Open: long-press, Ctrl/Shift-click on the item itself, *Select all* in the bar, back clearing the selection, *Undo*. |
-| 6 Right-click menu | Not started | A first attempt with the Kokonut marking menu was removed: its ring blocked clicks. |
-| 7 Zoom | Partly | Photo and PDF pinch/buttons/wheel zoom work. Open: the zoom bar doesn't hide by itself on phones; no page number in the PDF bar; text size is not offered on phones. |
-| 8 Back animations | Not started | |
+| 1 Markdown | Implemented | Safe preview, reasons for source-only editing, generated round trips and coverage for empty paragraphs and final newlines. |
+| 2 History | Implemented | Installed launches and Home guard, topmost Back layers, and asynchronous History tests. |
+| 3 Tab bar | Implemented | Phone + and an explanation when adding is unavailable; Trash in Account. |
+| 4 Picker, Save | Implemented | New Folder in the picker; Save returns to guarded Home with an Open action. |
+| 5 Select several | Implemented | Touch and keyboard selection, 500-item cap, Back and Trash undo, and named streaming ZIPs with single-use links. |
+| 6 Right-click menu | Implemented | Accessible item, selection and folder menus with scoped shortcuts; unused UI-kit dependencies removed. |
+| 7 Zoom | Implemented | Photo and PDF zoom, auto-hiding phone controls, PDF page indicator and phone text-size controls. |
+| 8 Back animations | Implemented | Direction-aware transitions, bounded folder-view cache and reduced-motion support. |
+| 9 Fill in and sign PDFs | Deferred | No implementation or validation in this pass. |
 
-Automated checks pass: `go vet`, `go test`, staticcheck, gosec (with the CI exclusions), `npm run typecheck`, 142 `npm test` tests and `npm run build`. The 2026-11-18 `npm audit` was clean; its 2026-11-20 retry was blocked by the npm advisory endpoint.
+Task 12 passed `npm run typecheck`, all 203 web tests, `npm run build`, `go vet ./...` and `go test -count=1 ./...`. Real installed Android/iPhone and Home Assistant checks are still open; see the [handoff](v3-handoff.md).
 
 The nine "easier to use" items of the [v3 roadmap](roadmap.md#v3), as they were chosen on 2026-11-13 from the options in [`homedrive-mockup/v3-options.html`](../homedrive-mockup/v3-options.html). What to build is described in [`architecture.md`](architecture.md); this file is the order to build it in, what each step touches and when it is done. Work happens on `v3/development`.
 
@@ -156,7 +157,7 @@ Web only. Needs WP2.
 - `editor/Editor.tsx`: closing slides down 40 px and fades.
 - **Done when:** the hardware back button, *← Back*, breadcrumbs and the rail all play the zoom back in grid and list view; a photo shrinks back into its card; nothing moves with reduced motion; going back never waits for the network.
 
-## WP9 · Fill in and sign PDFs
+## WP9 · Fill in and sign PDFs (deferred)
 
 Server and web. Needs WP7 (the PDF page view with zoom). Uses WP2's back layers once it is there.
 
@@ -177,4 +178,4 @@ Server and web. Needs WP7 (the PDF page view with zoom). Uses WP2's back layers 
 ## When all are done
 
 - Update the [roadmap](roadmap.md#v3) status and the README table.
-- Add these surfaces to the v3 release security check when it is written: the batch endpoint, zip tokens, signature storage and the replace upload in the access-control matrix, the Markdown preview in the XSS checks, hostile PDFs in *Fill & Sign* (see [`security.md`](security.md#selections-zips-markdown-preview-and-signatures-v3)).
+- For WP1–WP8, check batch/ZIP access, Markdown preview, and session boundaries in the [v3 security checklist](security.md#v3-usability-release-checks). Check signature storage, checked replace uploads and hostile PDFs when WP9 is implemented.

@@ -24,7 +24,7 @@ export function Setup({ mode = 'setup', onSignedIn }: { mode?: 'setup' | 'recove
 
   useEffect(() => {
     // Keep the token out of the address bar and history from now on.
-    if (location.hash) history.replaceState(null, '', location.pathname)
+    if (location.hash) history.replaceState(history.state, '', location.pathname + location.search)
     if (!token) return
     ;(recover ? api.recoverCheck(token) : api.setupCheck(token)).then(
       () => setValid(true),

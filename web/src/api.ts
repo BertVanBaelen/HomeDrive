@@ -24,7 +24,7 @@ export interface Drive {
   rootId: string
   role: 'viewer' | 'editor' | 'manager'
   sharedBy?: string
-  // The user may share items here with people and by link.
+  // The user can edit at drive level: share items and permanently delete them.
   canShare?: boolean
 }
 
@@ -85,6 +85,8 @@ export interface Node {
   durationMs?: number
   // The user may change its content: edit it, see and restore its versions.
   canEdit?: boolean
+  // The user may change the item itself: rename, move, trash or restore it.
+  canChange?: boolean
   // Which of the app's editors opens it, for those who can edit it.
   editor?: EditorKind
 }
@@ -368,8 +370,8 @@ export class ApiError extends Error {
   }
 }
 
-// Called when any request finds the session gone, so the app can show the
-// sign-in page.
+// Called when a request finds the current session gone, so the app can show
+// the sign-in page.
 let onUnauthenticated: () => void = () => {}
 export function setUnauthenticatedHandler(fn: () => void) {
   onUnauthenticated = fn
@@ -387,18 +389,22 @@ export function setReauthHandler(fn: () => Promise<boolean>) {
 let reauthPrompt: Promise<boolean> | null = null
 
 // init overrides the JSON defaults, such as a text body with its headers.
-async function request<T>(method: string, path: string, body?: unknown, init?: RequestInit): Promise<T> {
+async function request<T>(
+  method: string, path: string, body?: unknown, init?: RequestInit, isSessionCurrent?: () => boolean,
+): Promise<T> {
   try {
-    return await send<T>(method, path, body, init)
+    return await send<T>(method, path, body, init, isSessionCurrent)
   } catch (err) {
     if (!(err instanceof ApiError && err.code === 'reauth_required')) throw err
     reauthPrompt ??= onReauth().finally(() => (reauthPrompt = null))
     if (!(await reauthPrompt)) throw err
-    return send<T>(method, path, body, init)
+    return send<T>(method, path, body, init, isSessionCurrent)
   }
 }
 
-async function send<T>(method: string, path: string, body?: unknown, init?: RequestInit): Promise<T> {
+async function send<T>(
+  method: string, path: string, body?: unknown, init?: RequestInit, isSessionCurrent?: () => boolean,
+): Promise<T> {
   let res: Response
   try {
     res = await fetch(path, {
@@ -415,7 +421,7 @@ async function send<T>(method: string, path: string, body?: unknown, init?: Requ
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const code = typeof data?.error === 'string' ? data.error : 'internal'
-    if (res.status === 401 && code === 'unauthenticated') onUnauthenticated()
+    if (res.status === 401 && code === 'unauthenticated' && (isSessionCurrent?.() ?? true)) onUnauthenticated()
     throw new ApiError(res.status, code, data)
   }
   return data as T
@@ -450,9 +456,11 @@ export const api = {
   removeMember: (id: string, userId: string) =>
     request<void>('DELETE', `/api/drives/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`),
   people: () => request<Person[]>('GET', '/api/people'),
-  node: (id: string) => request<Details>('GET', `/api/nodes/${encodeURIComponent(id)}`),
-  children: (id: string, sort: SortKey, desc: boolean) =>
-    request<Node[]>('GET', `/api/nodes/${encodeURIComponent(id)}/children?sort=${sort}&order=${desc ? 'desc' : 'asc'}`),
+  node: (id: string, isSessionCurrent?: () => boolean) =>
+    request<Details>('GET', `/api/nodes/${encodeURIComponent(id)}`, undefined, undefined, isSessionCurrent),
+  children: (id: string, sort: SortKey, desc: boolean, isSessionCurrent?: () => boolean) =>
+    request<Node[]>('GET', `/api/nodes/${encodeURIComponent(id)}/children?sort=${sort}&order=${desc ? 'desc' : 'asc'}`,
+      undefined, undefined, isSessionCurrent),
   createFolder: (parentId: string, name: string, reuse = false) =>
     request<Node>('POST', '/api/folders', { parentId, name, ...(reuse && { reuse }) }),
   rename: (id: string, name: string) => request<Node>('PATCH', `/api/nodes/${encodeURIComponent(id)}`, { name }),
@@ -461,7 +469,7 @@ export const api = {
   describe: (id: string, description: string) =>
     request<Node>('PATCH', `/api/nodes/${encodeURIComponent(id)}`, { description }),
   batch: (p: { op: 'move' | 'star' | 'trash' | 'restore' | 'deleteForever'; ids: string[]; parentId?: string; starred?: boolean }) =>
-    request<{ done: string[]; skipped: { id: string; code: string }[] }>('POST', '/api/nodes/batch', p),
+    request<{ done: string[]; skipped: { id: string; code: string }[]; affectedParentIds?: string[] }>('POST', '/api/nodes/batch', p),
   // zipMany downloads a selection as one zip. The server checks it and
   // gives a single-use address, which the browser then downloads like any
   // file, streaming it to disk.

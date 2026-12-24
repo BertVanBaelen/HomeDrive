@@ -1,12 +1,13 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { api, type Drive, type StorageMeter as Meter, type User } from '../api'
 import { onChanged } from '../events'
 import { formatAmount } from '../format'
-import { useLocale, useT, type Translate } from '../i18n'
-import { drivePath, navigate } from '../router'
+import { useLocale, useT, type MessageKey, type Translate } from '../i18n'
+import { closeBackLayer, drivePath, goUp, navigate, navigateTab, useBackLayer } from '../router'
 import { onBatchDone } from '../uploads'
 import { Icon, icons } from './Icon'
 import { Logo } from './Logo'
+import { showToast } from './Toast'
 
 // Section is the navigation entry for the current page. Inside a shared
 // drive it is 'shared'; the sidebar then marks the drive itself. Inside
@@ -14,7 +15,10 @@ import { Logo } from './Logo'
 export type Section = 'files' | 'shared' | 'sharedWithMe' | 'recent' | 'starred' | 'trash' | 'storage' | null
 
 // Link navigates inside the app without a page load.
-export function Link({ href, children, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+export function Link({ href, navigation, children, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
+  href: string
+  navigation?: 'up' | 'tab'
+}) {
   return (
     <a
       href={href}
@@ -23,12 +27,26 @@ export function Link({ href, children, ...rest }: React.AnchorHTMLAttributes<HTM
         rest.onClick?.(e)
         if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
         e.preventDefault()
-        navigate(href)
+        if (navigation === 'up') goUp(href)
+        else if (navigation === 'tab') navigateTab(href)
+        else navigate(href)
       }}
     >
       {children}
     </a>
   )
+}
+
+const phoneQuery = '(max-width: 699px)'
+function onPhoneChange(fn: () => void) {
+  const m = matchMedia(phoneQuery)
+  m.addEventListener('change', fn)
+  return () => m.removeEventListener('change', fn)
+}
+
+// The phone layout's breakpoint (styles/app.css).
+export function usePhone(): boolean {
+  return useSyncExternalStore(onPhoneChange, () => matchMedia(phoneQuery).matches)
 }
 
 export function initials(name: string): string {
@@ -80,26 +98,49 @@ function Search({ query }: { query: string }) {
 export function Header({ user, query, onSignOut, trashCount = 0 }: { user: User; query?: string; onSignOut: () => void; trashCount?: number }) {
   const t = useT()
   const [open, setOpen] = useState(false)
+  const avatar = useRef<HTMLButtonElement>(null)
+  const signOutAfterClose = useRef(false)
+  function close() {
+    setOpen(false)
+    avatar.current?.focus()
+    if (signOutAfterClose.current) {
+      signOutAfterClose.current = false
+      onSignOut()
+    }
+  }
+  useBackLayer(open, close)
+  useEffect(() => {
+    if (!open) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      closeBackLayer(close)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [open])
+
   const go = (href: string) => {
     setOpen(false)
-    navigate(href)
+    navigateTab(href)
   }
   return (
     <header className="app-header">
       <div className="app-header__inner">
-        <Link href="/" className="app-header__brand">
+        <Link href="/" navigation="tab" className="app-header__brand">
           <Logo label={t('app.name')} />
           <span>{t('app.name')}</span>
         </Link>
         {query !== undefined && <Search query={query} />}
         <div className="app-header__end">
-          <button type="button" className="avatar" aria-expanded={open} aria-label={t('account.signedInAs', { name: user.name })}
-            onClick={() => setOpen(!open)}>
+          <button ref={avatar} type="button" className="avatar" aria-expanded={open} aria-label={t('account.signedInAs', { name: user.name })}
+            onClick={() => open ? closeBackLayer(close) : setOpen(true)}>
             {initials(user.name)}
           </button>
           {open && (
             <>
-              <button type="button" aria-label={t('common.close')} className="popover-scrim" onClick={() => setOpen(false)} />
+              <button type="button" aria-label={t('common.close')} className="popover-scrim" onClick={() => closeBackLayer(close)} />
               <div role="dialog" aria-label={t('account.signedInAs', { name: user.name })} className="popover">
                 <div className="popover__who">
                   <strong>{user.name}</strong>
@@ -125,7 +166,11 @@ export function Header({ user, query, onSignOut, trashCount = 0 }: { user: User;
                       {t('account.users')}
                     </button>
                   )}
-                  <button type="button" onClick={onSignOut}>
+                  <button type="button" onClick={() => {
+                    // Replace the underlying page, not the popover's Back entry.
+                    signOutAfterClose.current = true
+                    closeBackLayer(close)
+                  }}>
                     <Icon d={icons.logout} size={18} />
                     {t('account.signOut')}
                   </button>
@@ -152,7 +197,7 @@ type Counts = Partial<Record<NonNullable<Section>, number>>
 
 function NavItem({ s, section, counts }: { s: NavSection; section: Section; counts: Counts }) {
   return (
-    <Link href={s.href} className="nav__item" aria-current={section === s.id ? 'page' : undefined}>
+    <Link href={s.href} navigation="tab" className="nav__item" aria-current={section === s.id ? 'page' : undefined}>
       <Icon d={s.icon} />
       <span>{s.label}</span>
       {!!counts[s.id] && <span className="nav__count">{counts[s.id]}</span>}
@@ -195,7 +240,7 @@ export function Sidebar({
       <div className="nav" role="group" aria-labelledby={headingId}>
         <h2 id={headingId} className="nav__heading">{t('nav.sharedDrives')}</h2>
         {drives.filter((d) => d.kind === 'shared').map((d) => (
-          <Link key={d.id} href={drivePath(d.id)} className="nav__item" aria-current={driveId === d.id ? 'page' : undefined}>
+          <Link key={d.id} href={drivePath(d.id)} navigation="tab" className="nav__item" aria-current={driveId === d.id ? 'page' : undefined}>
             <Icon d={icons.family} />
             <span className="nav__name">{d.name}</span>
           </Link>
@@ -246,7 +291,7 @@ function StorageMeter({ current }: { current: boolean }) {
   const used = disk ? disk.used : meter.used
   const full = disk && disk.total > 0 ? disk.used / disk.total : 0
   return (
-    <Link href="/storage" className="meter" aria-current={current ? 'page' : undefined}>
+    <Link href="/storage" navigation="tab" className="meter" aria-current={current ? 'page' : undefined}>
       <span className="meter__title">
         <Icon d={icons.storage} size={18} />
         {t('storage.title')}
@@ -270,42 +315,44 @@ function StorageMeter({ current }: { current: boolean }) {
 // what was shared with the user.
 export function TabBar({
   section,
-  canAdd,
+  addBlocked,
   onAdd,
 }: {
   section: Section
-  canAdd: boolean
+  addBlocked: MessageKey | null
   onAdd: () => void
 }) {
   const t = useT()
   const [files] = sections(t)
   const current = section === 'sharedWithMe' ? 'shared' : section
+  const reason = addBlocked ? t(addBlocked) : undefined
   return (
     <nav className="tabbar" aria-label={t('nav.tabs')}>
-      <Link href="/" aria-current={current === 'files' ? 'page' : undefined}>
+      <Link href="/" navigation="tab" aria-current={current === 'files' ? 'page' : undefined}>
         <Icon d={files.icon} size={22} />
         {t('nav.filesTab')}
       </Link>
-      <Link href="/shared" aria-current={current === 'shared' ? 'page' : undefined}>
+      <Link href="/shared" navigation="tab" aria-current={current === 'shared' ? 'page' : undefined}>
         <Icon d={icons.family} size={22} />
         {t('nav.sharedTab')}
       </Link>
       <button
         type="button"
         className="tabbar__add"
-        disabled={!canAdd}
-        title={canAdd ? t('nav.addNew') : t('nav.addUnavailable')}
+        aria-disabled={!!reason}
+        aria-description={reason}
+        title={reason || t('nav.addNew')}
         aria-label={t('nav.addNew')}
-        onClick={onAdd}
+        onClick={() => reason ? showToast(reason) : onAdd()}
       >
         <span><Icon d={icons.plus} size={22} width={2.25} /></span>
         {t('nav.addNew')}
       </button>
-      <Link href="/recent" aria-current={current === 'recent' ? 'page' : undefined}>
+      <Link href="/recent" navigation="tab" aria-current={current === 'recent' ? 'page' : undefined}>
         <Icon d={icons.recent} size={22} />
         {t('nav.recentTab')}
       </Link>
-      <Link href="/starred" aria-current={current === 'starred' ? 'page' : undefined}>
+      <Link href="/starred" navigation="tab" aria-current={current === 'starred' ? 'page' : undefined}>
         <Icon d={icons.star} size={22} />
         {t('nav.starredTab')}
       </Link>

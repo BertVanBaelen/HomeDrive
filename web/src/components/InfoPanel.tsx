@@ -1,11 +1,14 @@
 import { useEffect, useId, useState } from 'react'
-import { useContentUrl } from './content'
-import { api, versionUrl, zipUrl, type Drive, type Node, type Version } from '../api'
+import { itemDownloadUrl, useContentUrl } from './content'
+import { api, versionUrl, type Drive, type Node, type Version } from '../api'
 import { notifyChanged } from '../events'
 import { displayName, formatDateTime, formatDuration, formatSize } from '../format'
 import { plural, useLocale, useT, type MessageKey } from '../i18n'
+import { itemPermissions } from '../itemMenu'
+import { useBackLayer } from '../router'
 import { errorText } from './Dialogs'
 import { fileTypes, Icon, icons } from './Icon'
+import { usePhone } from './Shell'
 import { Thumb } from './Thumb'
 import { showToast } from './Toast'
 
@@ -44,21 +47,20 @@ export function InfoPanel({
 }) {
   const t = useT()
   const locale = useLocale()
+  useBackLayer(usePhone(), onClose)
   const contentUrl = useContentUrl()
   const type = fileTypes[node.type]
   const isFolder = node.kind === 'folder'
   const sizeLabel = isFolder ? plural(t, 'count.items', node.childCount ?? 0) : formatSize(node.size, locale)
   const name = displayName(node)
-  // What was shared with the user can't be renamed, moved or deleted by
-  // them, only what is in it.
-  const isShareRoot = drive?.kind === 'share' && drive.rootId === node.id
-  const locked = readOnly || isShareRoot
-  const canShare = !!actions?.onShare && !!drive?.canShare && !node.trashedAt
+  const permissions = itemPermissions(node, drive)
+  const locked = !permissions.change
+  const canShare = !!actions?.onShare && permissions.share && !node.trashedAt
   // Anyone who may edit an item may describe it, the item shared with them
   // included.
   const describe = !readOnly && !node.trashedAt ? actions?.onDescribe : undefined
 
-  const starBtn = actions && (
+  const starBtn = actions && permissions.star && (
     <button type="button" className="btn btn--small" aria-pressed={node.starred} onClick={actions.onStar}>
       <Icon d={icons.star} size={16} fill={node.starred ? '#f59e0b' : 'none'}
         stroke={node.starred ? '#f59e0b' : 'currentColor'} />
@@ -68,7 +70,7 @@ export function InfoPanel({
   const download = (cls: string, size: number) => (
     <a
       className={cls}
-      href={isFolder ? zipUrl(node.id) : contentUrl(node.id, true)}
+      href={itemDownloadUrl(node, contentUrl)}
       title={isFolder ? t('info.zip') : undefined}
       download
     >
@@ -102,12 +104,14 @@ export function InfoPanel({
             </button>
           )}
         </div>
-        {onRestore && !readOnly && (
+        {(onRestore || onDeleteForever) && (
           <div className="info__actions">
-            <button type="button" className="btn btn--primary btn--block" onClick={onRestore}>
-              <Icon d={icons.restore} size={18} />
-              {t('info.restore')}
-            </button>
+            {onRestore && (
+              <button type="button" className="btn btn--primary btn--block" onClick={onRestore}>
+                <Icon d={icons.restore} size={18} />
+                {t('info.restore')}
+              </button>
+            )}
             {onDeleteForever && (
               <button type="button" className="btn btn--small btn--danger btn--block" onClick={onDeleteForever}>
                 <Icon d={icons.trash} size={16} />

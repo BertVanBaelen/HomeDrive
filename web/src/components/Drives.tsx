@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import { api, type Drive, type DriveRole, type Member, type Person, type User } from '../api'
 import { notifyChanged } from '../events'
 import { plural, useT, type MessageKey, type Translate } from '../i18n'
-import { navigate } from '../router'
+import { goTop, useBackLayer } from '../router'
 import { ConfirmDialog, errorText, Modal, NameDialog } from './Dialogs'
 import { Icon, icons } from './Icon'
 import { initials } from './Shell'
@@ -56,6 +56,7 @@ export function DriveActions({ drive, me, onChanged }: { drive: Drive; me: User;
   const [open, setOpen] = useState<Open>(null)
   const [count, setCount] = useState<number | null>(null)
   const manager = drive.role === 'manager'
+  useBackLayer(open === 'menu', () => setOpen(null))
 
   useEffect(() => {
     if (takeFresh(drive.id)) setOpen('members')
@@ -68,16 +69,21 @@ export function DriveActions({ drive, me, onChanged }: { drive: Drive; me: User;
 
   useEffect(() => {
     if (open !== 'menu') return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null)
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [open])
 
   // gone leaves the drive's pages after the user left or deleted it.
   function gone(toast: MessageKey) {
     setOpen(null)
     notifyChanged('drives')
-    navigate('/', true)
+    goTop('/')
     showToast(t(toast, { name: drive.name }))
   }
 

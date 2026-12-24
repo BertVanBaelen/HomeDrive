@@ -1,13 +1,16 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type batchResult struct {
-	Done    []string
-	Skipped []struct{ ID, Code string }
+	Done              []string
+	Skipped           []struct{ ID, Code string }
+	AffectedParentIDs []string
 }
 
 func batch(t *testing.T, c *client, body map[string]any) (response, batchResult) {
@@ -26,6 +29,54 @@ func skippedCodes(res batchResult) string {
 		codes = append(codes, s.Code)
 	}
 	return strings.Join(codes, ",")
+}
+
+func TestBatchRestoreAffectedParents(t *testing.T) {
+	env := newTestEnv(t)
+	owner := env.signIn(t, "owner@example.com", "Owner")
+	guest := env.signIn(t, "guest@example.com", "Guest")
+	root := rootOf(t, owner, "personal")
+	visible := mkdir(t, owner, root, "View share")
+	shared := mkdir(t, owner, visible.ID, "Edit share")
+	old := mkdir(t, owner, shared.ID, "Old parent")
+	guestID := userID(t, guest)
+	shareWith(t, owner, visible.ID, guestID, "view")
+	shareWith(t, owner, shared.ID, guestID, "edit")
+	if got := detailsOf(t, guest, old.ID).Drive.RootID; got != visible.ID {
+		t.Fatalf("guest's visible root = %q, want %q", got, visible.ID)
+	}
+	first := upload(t, owner, old.ID, "first.txt", []byte("first"), 10)
+	second := upload(t, owner, old.ID, "second.txt", []byte("second"), 10)
+	hidden := upload(t, owner, root, "private.txt", []byte("private"), 10)
+
+	r, res := batch(t, guest, map[string]any{"op": "trash", "ids": []string{first.ID, second.ID}})
+	expect(t, r, 200)
+	if len(res.Done) != 2 || len(res.Skipped) != 0 || strings.Contains(r.Body.String(), "affectedParentIds") {
+		t.Fatalf("trash: %+v", res)
+	}
+	expect(t, owner.json("DELETE", "/api/nodes/"+old.ID, nil), 204)
+	expect(t, owner.json("DELETE", "/api/nodes/"+hidden.ID, nil), 204)
+
+	r, res = batch(t, guest, map[string]any{"op": "restore", "ids": []string{first.ID, second.ID, hidden.ID}})
+	expect(t, r, 200)
+	if !slices.Equal(res.Done, []string{first.ID, second.ID}) || skippedCodes(res) != "not_found" ||
+		!slices.Equal(res.AffectedParentIDs, []string{shared.ID}) {
+		t.Fatalf("guest restore: %+v", res)
+	}
+	if body := r.Body.String(); strings.Contains(body, root) || strings.Contains(body, old.ID) || strings.Contains(body, visible.ID) {
+		t.Fatal("restore response exposed a parent other than the visible destination")
+	}
+
+	r, res = batch(t, guest, map[string]any{"op": "restore", "ids": []string{hidden.ID}})
+	expect(t, r, 200)
+	if len(res.Done) != 0 || skippedCodes(res) != "not_found" || strings.Contains(r.Body.String(), "affectedParentIds") {
+		t.Fatalf("guest restoring private item: %+v", res)
+	}
+	r, res = batch(t, owner, map[string]any{"op": "restore", "ids": []string{hidden.ID}})
+	expect(t, r, 200)
+	if !slices.Equal(res.Done, []string{hidden.ID}) || len(res.Skipped) != 0 || !slices.Equal(res.AffectedParentIDs, []string{root}) {
+		t.Fatalf("owner restore: %+v", res)
+	}
 }
 
 // TestBatchNodes checks that a selection request does no more than the
@@ -144,9 +195,8 @@ func TestBatchNodes(t *testing.T) {
 	}
 }
 
-// TestZipSelection checks downloading a selection: the address is single
-// use, only for the same user and session, and access is checked again
-// when the download starts.
+// TestZipSelection checks archive names and contents, single-use addresses
+// tied to the user and session, and authorization again at download.
 func TestZipSelection(t *testing.T) {
 	env := newTestEnv(t)
 	a := env.signIn(t, "a@example.com", "A")
@@ -155,10 +205,10 @@ func TestZipSelection(t *testing.T) {
 	album := mkdir(t, a, aRoot, "Album")
 	upload(t, a, album.ID, "pic.jpg", []byte("JPEG"), 100)
 	one := upload(t, a, aRoot, "note.txt", []byte("one"), 100)
-	sub := mkdir(t, a, aRoot, "Sub")
-	two := upload(t, a, sub.ID, "note.txt", []byte("two"), 100)
+	photos := mkdir(t, a, aRoot, "Photos")
+	two := upload(t, a, photos.ID, "note.txt", []byte("two"), 100)
 
-	create := func(c *client, ids ...string) string {
+	create := func(t *testing.T, c *client, ids ...string) string {
 		t.Helper()
 		r := c.json("POST", "/api/zips", map[string]any{"ids": ids})
 		expect(t, r, 201)
@@ -169,18 +219,37 @@ func TestZipSelection(t *testing.T) {
 		}
 		return res.URL
 	}
+	download := func(t *testing.T, c *client, url, wantDisposition string) response {
+		t.Helper()
+		before := time.Now().UTC().Format(time.DateOnly)
+		r := c.get(url)
+		expect(t, r, 200)
+		h := r.Header()
+		if h.Get("Content-Type") != "application/zip" || h.Get("Cache-Control") != "no-store" {
+			t.Errorf("headers %v", h)
+		}
+		got := h.Get("Content-Disposition")
+		// An empty expectation means the dated fallback; allow a UTC midnight rollover.
+		if wantDisposition == "" {
+			const prefix, suffix = `attachment; filename="Homedrive `, `.zip"`
+			if got == prefix+time.Now().UTC().Format(time.DateOnly)+suffix {
+				return r
+			}
+			wantDisposition = prefix + before + suffix
+		}
+		if got != wantDisposition {
+			t.Errorf("Content-Disposition = %q, want %q", got, wantDisposition)
+		}
+		return r
+	}
 
-	url := create(a, album.ID, one.ID, two.ID)
+	url := create(t, a, album.ID, one.ID, two.ID)
 	expect(t, b.get(url), 404)
 	// The address was spent by B's attempt.
 	expect(t, a.get(url), 404)
 
-	url = create(a, album.ID, one.ID, two.ID, one.ID)
-	r := a.get(url)
-	expect(t, r, 200)
-	if !strings.Contains(r.Header().Get("Content-Disposition"), "Homedrive.zip") {
-		t.Fatalf("headers %v", r.Header())
-	}
+	url = create(t, a, album.ID, one.ID, two.ID, one.ID)
+	r := download(t, a, url, "")
 	names, contents := zipNames(t, r)
 	if strings.Join(names, "|") != "Album/|Album/pic.jpg|note.txt|note (2).txt" ||
 		contents["note.txt"] != "one" || contents["note (2).txt"] != "two" {
@@ -188,8 +257,34 @@ func TestZipSelection(t *testing.T) {
 	}
 	expect(t, a.get(url), 404)
 
+	t.Run("unnamed drive root", func(t *testing.T) {
+		download(t, a, create(t, a, album.ID, one.ID), "")
+	})
+	t.Run("different parents with the same name", func(t *testing.T) {
+		other := mkdir(t, a, album.ID, "Photos")
+		third := mkdir(t, a, other.ID, "Empty")
+		download(t, a, create(t, a, two.ID, third.ID), "")
+	})
+	t.Run("common parent visibility", func(t *testing.T) {
+		third := mkdir(t, a, photos.ID, "Empty")
+		bID := userID(t, b)
+		shareWith(t, a, two.ID, bID, "view")
+		shareWith(t, a, third.ID, bID, "view")
+		expect(t, b.get("/api/nodes/"+photos.ID), 404)
+		download(t, b, create(t, b, two.ID, third.ID), "")
+
+		shareWith(t, a, photos.ID, bID, "view")
+		download(t, b, create(t, b, two.ID, third.ID), `attachment; filename=Photos.zip`)
+	})
+	t.Run("encoded parent name", func(t *testing.T) {
+		parent := mkdir(t, a, aRoot, "Zoë's album")
+		x := mkdir(t, a, parent.ID, "First")
+		y := mkdir(t, a, parent.ID, "Second")
+		download(t, a, create(t, a, x.ID, y.ID), `attachment; filename*=utf-8''Zo%C3%AB%27s%20album.zip`)
+	})
+
 	// Another session of the same user can't use it.
-	url = create(a, one.ID)
+	url = create(t, a, one.ID)
 	other := env.client(t)
 	var ch struct{ Challenge string }
 	r = other.json("POST", "/api/auth/login", map[string]string{"email": "a@example.com", "password": testPassword})
@@ -199,7 +294,7 @@ func TestZipSelection(t *testing.T) {
 
 	// Access is checked when the address is made and again when it is used.
 	expect(t, b.json("POST", "/api/zips", map[string]any{"ids": []string{one.ID}}), 404)
-	url = create(a, one.ID)
+	url = create(t, a, one.ID)
 	expect(t, a.json("DELETE", "/api/nodes/"+one.ID, nil), 204)
 	expect(t, a.get(url), 404)
 
@@ -210,7 +305,7 @@ func TestZipSelection(t *testing.T) {
 
 	// At most a few waiting addresses per user.
 	for range zipTicketsPerUser {
-		create(a, album.ID)
+		create(t, a, album.ID)
 	}
 	expect(t, a.json("POST", "/api/zips", map[string]any{"ids": []string{album.ID}}), 429)
 

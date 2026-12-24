@@ -1,5 +1,5 @@
 import { marked } from 'marked'
-import { createElement as h, Fragment, type ReactNode } from 'react'
+import { createElement as h, Fragment, useId, type ReactNode } from 'react'
 import { safeUrl } from '../editor/session'
 
 // MarkdownPreview shows a Markdown file as a formatted page. It never
@@ -77,6 +77,32 @@ function inline(t: Token): ReactNode {
   }
 }
 
+function tableLabel(tokens: Token[] = []): string {
+  return tokens.map((t) => {
+    if (t.tokens) return tableLabel(t.tokens)
+    if (t.type === 'br') return ' '
+    if (t.type === 'codespan' || t.type === 'html') return t.text ?? ''
+    return decodeEntities(t.text ?? '')
+  }).join('')
+}
+
+function PreviewTable({ token: t }: { token: Token }) {
+  const id = useId()
+  const header = t.header ?? []
+  const labels = header.map((c) => tableLabel(c.tokens))
+  const headerId = (i: number) => `${id}-${i}`
+  const align = (i: number) => (t.align?.[i] ? { textAlign: t.align[i] as 'left' | 'center' | 'right' } : undefined)
+  return h('div', { className: 'markdown-preview__table' },
+    h('table', { role: 'table' },
+      h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, header.map((c, i) =>
+        h('th', { key: i, role: 'columnheader', scope: 'col', id: headerId(i), style: align(i) }, each(c.tokens, inline))))),
+      h('tbody', { role: 'rowgroup' }, (t.rows ?? []).map((row, r) =>
+        h('tr', { key: r, role: 'row' }, row.map((c, i) =>
+          h('td', { key: i, role: 'cell', headers: headerId(i), style: align(i) },
+            labels[i] && h('span', { className: 'markdown-preview__table-label', 'aria-hidden': true }, labels[i]),
+            each(c.tokens, inline))))))))
+}
+
 function block(t: Token): ReactNode {
   switch (t.type) {
     case 'space':
@@ -108,14 +134,8 @@ function block(t: Token): ReactNode {
         each(t.tokens, block))
     case 'html':
       return h('p', { className: 'markdown-preview__html' }, t.text ?? '')
-    case 'table': {
-      const align = (i: number) => (t.align?.[i] ? { textAlign: t.align[i] as 'left' | 'center' | 'right' } : undefined)
-      return h('div', { className: 'markdown-preview__table' },
-        h('table', null,
-          h('thead', null, h('tr', null, (t.header ?? []).map((c, i) => h('th', { key: i, style: align(i) }, each(c.tokens, inline))))),
-          h('tbody', null, (t.rows ?? []).map((row, r) =>
-            h('tr', { key: r }, row.map((c, i) => h('td', { key: i, style: align(i) }, each(c.tokens, inline))))))))
-    }
+    case 'table':
+      return h(PreviewTable, { token: t })
     default:
       return inline(t)
   }

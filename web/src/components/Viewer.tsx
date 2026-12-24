@@ -1,12 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, type EditLock, type Node } from '../api'
 import { displayName, formatDateTime, formatDuration, formatSize } from '../format'
 import { useLocale, useT, type MessageKey } from '../i18n'
+import { closeMotion, openViewerMotion } from '../motion'
 import { useContentUrl, useThumbUrl } from './content'
 import { errorText } from './Dialogs'
 import { fileTypes, Icon, icons } from './Icon'
 import { LinkCard } from './LinkCard'
 import { Logo } from './Logo'
+import { usePhone } from './Shell'
 import { showToast } from './Toast'
 import { ZoomStage } from './ZoomStage'
 import { closeBackLayer, useBackLayer } from '../router'
@@ -64,7 +66,12 @@ export function Viewer({
   const locale = useLocale()
   const contentUrl = useContentUrl()
   const [info, setInfo] = useState(false)
+  const phone = usePhone()
+  const infoButton = useRef<HTMLButtonElement>(null)
   const [editing, setEditing] = useState<{ node: Node; lockId: string } | null>(null)
+  // Not while editing: when the window gets narrow then, Info would come
+  // above the editor for Back.
+  const phoneInfo = showInfo && info && phone && !editing
   const [textZoom, setTextZoom] = useState(1)
   const [mdView, setMdView] = useState<'page' | 'source'>(() => {
     try {
@@ -74,6 +81,9 @@ export function Viewer({
     }
   })
   const n = files[index]
+  const root = useRef<HTMLDivElement>(null)
+  const initialFile = useRef(n.id)
+  useLayoutEffect(() => openViewerMotion(root.current, initialFile.current), [])
   const type = fileTypes[n.type]
   const isMarkdown = (n.type === 'text' || n.type === 'code') && /\.md$/i.test(n.name)
   function setMarkdownView(next: 'page' | 'source') {
@@ -86,23 +96,35 @@ export function Viewer({
   }
 
   // Back closes the viewer before it leaves the folder.
-  useBackLayer(!!onClose, () => onClose?.())
-  const close = onClose && (() => closeBackLayer(onClose))
+  const finish = () => { if (onClose) closeMotion(root.current, onClose, { thumbnailId: n.id }) }
+  useBackLayer(!!onClose, finish)
+  const dismissInfo = () => {
+    setInfo(false)
+    infoButton.current?.focus()
+  }
+  useBackLayer(phoneInfo, dismissInfo)
+  const close = onClose && (() => {
+    if (!root.current?.inert) closeBackLayer(finish)
+  })
 
   useEffect(() => {
     if (editing) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') close?.()
+      if (root.current?.inert) return
+      if (e.key === 'Escape') {
+        if (phoneInfo) closeBackLayer(dismissInfo)
+        else close?.()
+      }
       else if (e.key === 'ArrowLeft' && index > 0) onIndex(index - 1)
       else if (e.key === 'ArrowRight' && index < files.length - 1) onIndex(index + 1)
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [index, files.length, close, onIndex, editing])
+  }, [index, files.length, close, onIndex, editing, phoneInfo])
 
   const sizeLabel = formatSize(n.size, locale)
   return (
-    <div role="dialog" aria-modal="true" aria-label={displayName(n)} className="viewer">
+    <div ref={root} role="dialog" aria-modal="true" aria-label={displayName(n)} className="viewer">
       <div className="viewer__bar">
         {close ? (
           <button type="button" aria-label={t('viewer.close')} className="dark-btn dark-btn--plain" onClick={close} autoFocus>
@@ -121,21 +143,23 @@ export function Viewer({
         {onSaved && n.editor && (
           <EditButton key={n.id} node={n} editing={!!editing} onEdit={(lockId) => setEditing({ node: n, lockId })} />
         )}
-        {isMarkdown && (
-          <div className="viewer__modes" role="group" aria-label={t('viewer.markdownView')}>
-            <button type="button" aria-pressed={mdView === 'page'} onClick={() => setMarkdownView('page')}>
-              {t('viewer.page')}
-            </button>
-            <button type="button" aria-pressed={mdView === 'source'} onClick={() => setMarkdownView('source')}>
-              {t('viewer.markdown')}
-            </button>
-          </div>
-        )}
         {(n.type === 'text' || n.type === 'code') && (
-          <div className="viewer__zoom" role="group" aria-label={t('zoom.text')}>
-            <button type="button" aria-label={t('zoom.out')} disabled={textZoom <= 0.5} onClick={() => setTextZoom((z) => Math.max(0.5, z - 0.25))}>−</button>
-            <span>{Math.round(textZoom * 100)}%</span>
-            <button type="button" aria-label={t('zoom.in')} disabled={textZoom >= 3} onClick={() => setTextZoom((z) => Math.min(3, z + 0.25))}>+</button>
+          <div className="viewer__text-controls">
+            {isMarkdown && (
+              <div className="viewer__modes" role="group" aria-label={t('viewer.markdownView')}>
+                <button type="button" aria-pressed={mdView === 'page'} onClick={() => setMarkdownView('page')}>
+                  {t('viewer.page')}
+                </button>
+                <button type="button" aria-pressed={mdView === 'source'} onClick={() => setMarkdownView('source')}>
+                  {t('viewer.markdown')}
+                </button>
+              </div>
+            )}
+            <div className="viewer__zoom" role="group" aria-label={t('zoom.text')}>
+              <button type="button" aria-label={t('zoom.out')} disabled={textZoom <= 0.5} onClick={() => setTextZoom((z) => Math.max(0.5, z - 0.25))}>−</button>
+              <span>{Math.round(textZoom * 100)}%</span>
+              <button type="button" aria-label={t('zoom.in')} disabled={textZoom >= 3} onClick={() => setTextZoom((z) => Math.min(3, z + 0.25))}>+</button>
+            </div>
           </div>
         )}
         <a className="dark-btn" aria-label={t('viewer.download')} href={contentUrl(n.id, true)} download
@@ -143,7 +167,8 @@ export function Viewer({
           <Icon d={icons.download} size={18} />
         </a>
         {showInfo && (
-          <button type="button" aria-label={t('viewer.info')} aria-pressed={info} className="dark-btn" onClick={() => setInfo(!info)}>
+          <button ref={infoButton} type="button" aria-label={t('viewer.info')} aria-pressed={info} className="dark-btn"
+            onClick={() => phoneInfo ? closeBackLayer(dismissInfo) : setInfo(!info)}>
             <Icon d={icons.info} />
           </button>
         )}

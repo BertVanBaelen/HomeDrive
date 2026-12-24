@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { useT } from '../i18n'
+import { mostVisiblePage } from '../zoom'
+import { useZoomControls } from './ZoomStage'
 
 // pdf.js parses the file in a worker served from our own origin, so the
 // Content-Security-Policy stays as strict as for the rest of the app. This
@@ -20,19 +22,22 @@ const maxCanvasPixels = 16_000_000
 // Zooming keeps the point under the pointer (or the middle) in place.
 export default function PdfView({ url }: { url: string }) {
   const t = useT()
+  const { shown, reveal } = useZoomControls()
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [failed, setFailed] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [zoom, setZoom] = useState(1)
+  const zoomRef = useRef(1)
+  const [page, setPage] = useState(1)
   const anchor = useRef<{ x: number; y: number; ratio: number } | null>(null)
-  const pointers = useRef(new Map<number, { x: number; y: number }>())
-  const pinch = useRef<{ distance: number; zoom: number; mid: { x: number; y: number } } | null>(null)
 
   useEffect(() => {
+    let live = true
     const task = getDocument({ url, withCredentials: true })
-    task.promise.then(setDoc, () => setFailed(true))
+    task.promise.then((doc) => live && setDoc(doc), () => live && setFailed(true))
     return () => {
+      live = false
       task.destroy()
     }
   }, [url])
@@ -46,18 +51,17 @@ export default function PdfView({ url }: { url: string }) {
     return () => ro.disconnect()
   }, [])
 
-  function zoomBy(f: (z: number) => number, at?: { x: number; y: number }) {
+  const zoomBy = useCallback((f: (z: number) => number, at?: { x: number; y: number }) => {
     const el = box.current
-    setZoom((z) => {
-      const n = Math.max(zoomMin, Math.min(zoomMax, Math.round(f(z) * 100) / 100))
-      if (el && n !== z) {
-        const point = at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 }
-        if (anchor.current) anchor.current.ratio *= n / z
-        else anchor.current = { ...point, ratio: n / z }
-      }
-      return n
-    })
-  }
+    const z = zoomRef.current
+    const n = Math.max(zoomMin, Math.min(zoomMax, Math.round(f(z) * 100) / 100))
+    if (!el || n === z) return
+    const point = at ?? { x: el.clientWidth / 2, y: el.clientHeight / 2 }
+    if (anchor.current) anchor.current.ratio *= n / z
+    else anchor.current = { ...point, ratio: n / z }
+    zoomRef.current = n
+    setZoom(n)
+  }, [])
 
   // Keep the anchor point where it was once the pages have their new size.
   useLayoutEffect(() => {
@@ -69,84 +73,102 @@ export default function PdfView({ url }: { url: string }) {
     el.scrollTop = (el.scrollTop + a.y) * a.ratio - a.y
   }, [zoom])
 
-  // Ctrl + wheel (and trackpad pinch), Safari gestures and two-finger
-  // touch pinch zoom the document, not the browser page. Native listeners
-  // are not passive.
+  // Intercept two fingers before the browser consumes the gesture as a pan.
+  // A single finger is left entirely to the scroll container.
   useEffect(() => {
     const el = box.current
     if (!el) return
     const wheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
+      reveal()
       const r = el.getBoundingClientRect()
       zoomBy((z) => z * Math.exp(-e.deltaY / 300), { x: e.clientX - r.left, y: e.clientY - r.top })
     }
-    const point = (clientX: number, clientY: number) => {
+    const distance = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1
+    let pinch: { distance: number; zoom: number; mid: { x: number; y: number } } | undefined
+    const start = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return
+      if (e.cancelable) e.preventDefault()
+      reveal()
+      const a = e.touches[0]
+      const b = e.touches[1]
       const r = el.getBoundingClientRect()
-      return { x: clientX - r.left, y: clientY - r.top }
-    }
-    const down = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch') return
-      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      el.setPointerCapture(e.pointerId)
-      if (pointers.current.size !== 2) return
-      e.preventDefault()
-      const [a, b] = [...pointers.current.values()]
-      pinch.current = {
-        distance: Math.hypot(a.x - b.x, a.y - b.y) || 1,
-        zoom,
-        mid: point((a.x + b.x) / 2, (a.y + b.y) / 2),
+      pinch = {
+        distance: distance(a, b),
+        zoom: zoomRef.current,
+        mid: { x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top },
       }
     }
-    const move = (e: PointerEvent) => {
-      if (!pointers.current.has(e.pointerId)) return
-      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      const p = pinch.current
-      if (!p || pointers.current.size !== 2) return
-      e.preventDefault()
-      const [a, b] = [...pointers.current.values()]
-      const distance = Math.hypot(a.x - b.x, a.y - b.y) || 1
-      zoomBy(() => p.zoom * distance / p.distance, p.mid)
+    const move = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return
+      if (e.cancelable) e.preventDefault()
+      reveal()
+      const scale = pinch.zoom * distance(e.touches[0], e.touches[1]) / pinch.distance
+      zoomBy(() => scale, pinch.mid)
     }
-    const up = (e: PointerEvent) => {
-      pointers.current.delete(e.pointerId)
-      if (pointers.current.size < 2) pinch.current = null
-    }
+    const end = () => { pinch = undefined }
     const gesture = (e: Event) => e.preventDefault()
     el.addEventListener('wheel', wheel, { passive: false })
-    el.addEventListener('pointerdown', down, { passive: false })
-    el.addEventListener('pointermove', move, { passive: false })
-    el.addEventListener('pointerup', up)
-    el.addEventListener('pointercancel', up)
+    el.addEventListener('touchstart', start, { passive: false })
+    el.addEventListener('touchmove', move, { passive: false })
+    el.addEventListener('touchend', end)
+    el.addEventListener('touchcancel', end)
     el.addEventListener('gesturestart', gesture, { passive: false })
     el.addEventListener('gesturechange', gesture, { passive: false })
     return () => {
       el.removeEventListener('wheel', wheel)
-      el.removeEventListener('pointerdown', down)
-      el.removeEventListener('pointermove', move)
-      el.removeEventListener('pointerup', up)
-      el.removeEventListener('pointercancel', up)
+      el.removeEventListener('touchstart', start)
+      el.removeEventListener('touchmove', move)
+      el.removeEventListener('touchend', end)
+      el.removeEventListener('touchcancel', end)
       el.removeEventListener('gesturestart', gesture)
       el.removeEventListener('gesturechange', gesture)
     }
-  })
+  }, [reveal, zoomBy])
+
+  const laidOut = width > 0
+  useEffect(() => {
+    const el = box.current
+    if (!el || !doc || !laidOut) return
+    const pages = el.querySelectorAll('.pdf__page')
+    const updatePage = () => {
+      const r = el.getBoundingClientRect()
+      const left = r.left + el.clientLeft
+      const top = r.top + el.clientTop
+      const next = mostVisiblePage(pages.length, (i) => pages[i].getBoundingClientRect(), {
+        left, top, right: left + el.clientWidth, bottom: top + el.clientHeight,
+      })
+      if (next !== undefined) setPage(next + 1)
+    }
+    el.addEventListener('scroll', updatePage, { passive: true })
+    const resize = new ResizeObserver(updatePage)
+    resize.observe(el)
+    pages.forEach((p) => resize.observe(p))
+    updatePage()
+    return () => {
+      el.removeEventListener('scroll', updatePage)
+      resize.disconnect()
+    }
+  }, [doc, laidOut])
 
   const pageWidth = Math.round(width * zoom)
   return (
-    <div className="pdf-viewer">
+    <div className="pdf-viewer" onClick={reveal}>
       <div ref={box} className={'pdf' + (zoom > 1 ? ' pdf--zoomed' : '')}>
         {failed && <p className="viewer__none">{t('viewer.pdfFailed')}</p>}
         {!doc && !failed && <p className="pdf__loading">{t('loading')}</p>}
         {doc &&
-          width > 0 &&
+          laidOut &&
           Array.from({ length: doc.numPages }, (_, i) => <PdfPage key={i} doc={doc} n={i + 1} width={pageWidth} />)}
       </div>
       {doc && (
-        <div className="pdf__zoom" role="group" aria-label={t('zoom.label')}>
+        <div className={'zoom-bar pdf__zoom' + (shown ? ' zoom-bar--shown' : '')} role="group" aria-label={t('zoom.label')}>
           <button type="button" disabled={zoom <= zoomMin} aria-label={t('zoom.out')} onClick={() => zoomBy((z) => z - 0.25)}>−</button>
           <span>{Math.round(zoom * 100)}%</span>
           <button type="button" disabled={zoom >= zoomMax} aria-label={t('zoom.in')} onClick={() => zoomBy((z) => z + 0.25)}>+</button>
           <button type="button" disabled={zoom === 1} onClick={() => zoomBy(() => 1)}>{t('zoom.fit')}</button>
+          <span className="pdf__current-page">{t('viewer.pdfPageOf', { n: page, total: doc.numPages })}</span>
         </div>
       )}
     </div>

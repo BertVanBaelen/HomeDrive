@@ -284,7 +284,7 @@ Editing is for people who can edit the file: the owner of My Files, editors and 
 
 - TipTap with its official `@tiptap/markdown` (the community `tiptap-markdown` was left out: more dependencies, one maintainer): a WYSIWYG page with the mockup's toolbar (Undo, Redo, H1, H2, Normal, Bold, Italic, bullets, numbers, quote) plus *Link*, and the *.md* toggle to edit the Markdown source. The file name is edited in the title field; the extension stays fixed. TipTap's own injected stylesheet is turned off (`injectCSS: false`) because the content security policy forbids inline styles; the editor's CSS ships with the app.
 - Supported: headings 1–3, paragraphs, bold, italic, inline code, code blocks, bullet and numbered lists (nested), quotes, links (`http`, `https`, `mailto`), horizontal rules and line breaks. Raw HTML is never rendered; it stays visible as text.
-- The editor never rewrites what it doesn't understand: on opening, the file is read and written back in memory. If that changes it (tables, footnotes, front matter, other spacing — line endings and the final newline aside), the file opens in source mode with a note, and stays there. From v3 the user can switch to the page after a question when only the formatting would change, and an empty line typed on the page no longer sends the file to source mode ([Markdown preview and page editing](#markdown-preview-and-page-editing-v3)).
+- The editor never rewrites what it doesn't understand: it checks an in-memory round trip before offering Page. Unsupported syntax keeps the draft in source mode with a note until the draft becomes safe. From v3 the user can switch to the page after a question when only the formatting would change, and an empty line typed on the page no longer sends the file to source mode ([Markdown preview and page editing](#markdown-preview-and-page-editing-v3)).
 - People who can't edit see the same rendering, read-only.
 
 **Text and code** (`.txt`, `.log`, `.csv` and the code types): a plain text editor, the source mode without the toolbar, in a monospace font. Only UTF-8 files up to 1 MB; others open in the read-only text viewer. Windows line endings stay Windows line endings.
@@ -374,13 +374,13 @@ The mockups for this and the next v3 sections are in [`homedrive-mockup/v3-optio
 - `.md` files open as a formatted page: a white page on the dark viewer, with the editor's typography. A **Page | .md** switch in the viewer bar shows the source as the text viewer does today. The last choice is kept per browser (`localStorage` `hd.mdView`). On phones *Download* moves into the info drawer to make room in the bar. Link visitors get the same preview.
 - Rendering: marked's lexer (already in the bundle through `@tiptap/markdown`; it becomes a direct dependency at the same version) turns the file into tokens, and a small renderer maps them to React elements. There is no `innerHTML`, so nothing in a file can run. It renders everything the page editor supports plus GFM tables, task lists and strikethrough. Raw HTML stays visible as text. Images are not loaded: they show as their alt text with the address. Links follow the editor's rule (`http`, `https`, `mailto`, `safeUrl`) and open in a new tab with `rel="noopener noreferrer nofollow"`. Character references in text (`&amp;`, `&#233;`) are shown as their characters, once; code shows them as written. The text viewer's 2 MB limit applies; bigger files only show as text.
 
-**Empty lines (bug fix).** TipTap 3.33 already writes an empty paragraph (Enter twice on the page) as a line holding `&nbsp;`, which reads back as that empty paragraph (it lexes as plain text, not as HTML, so `pageUnsafe` accepts it). The editor has no custom paragraph writer. `web/test/markdownPage.test.ts` checks representative supported documents for `serialize(parse(serialize(doc))) === serialize(doc)` and for unchanged meaning. A generated property test across random supported documents remains open; a document of one empty paragraph and the file's trailing newlines still need a separate edge-case fix.
+**Empty lines.** The page editor writes empty paragraphs as `&nbsp;`, including when the whole document is one empty paragraph. TipTap reads the marker back as an empty paragraph, not HTML. The original final-newline convention and any untouched run of final newlines are kept without trimming newlines from edits. `web/test/markdownPage.test.ts` checks representative files and generated supported documents for stable serialization and unchanged meaning.
 
 **Switching to the page anyway** (mockup 1b, option A).
 
-- *Page* is no longer disabled for a file whose Markdown the page editor would only write differently: another app's bullet signs, emphasis signs, numbering, blank lines or escapes. Tapping it asks *Switch To Page Editing?*: "To show this file as a page, Homedrive tidies its formatting, such as empty lines and bullet signs. Your text stays the same, and nothing is saved until you type." with *Stay In .md* and *Switch*. It asks every time, for every such file.
-- *Switch* loads the page editor. Loading never saves: the first save comes with the first change, and from then on the file holds the page editor's Markdown. Switching back to *.md* shows that tidied text.
-- Files with something the page editor would drop keep *Page* disabled, with the reason in the note and the button's tooltip: raw HTML, images, links to other schemes (`pageUnsafe` today), and from v3 also tables and any other block the page editor has no node for. That is what keeps "your text stays the same" true.
+- *Page* is no longer disabled for a file whose Markdown the page editor would only write differently: another app's bullet signs, emphasis signs, numbering, blank lines or escapes. Tapping it asks *Switch to Page Editing?* with *Stay in .md* and *Switch*, and explains that formatting can change without changing the meaning or saving anything before an edit.
+- *Switch* loads the page editor. Loading never saves: the first save comes with the first change, and from then on the file holds the page editor's Markdown. Switching back to *.md* before an edit shows the original source; after an edit it shows the page editor's Markdown.
+- Drafts with something the page editor would drop keep *Page* disabled, with a localized reason in the note and the button's tooltip. After source edits, the editor waits for a short pause in typing and keeps *Page* disabled until the latest draft passes the check. `pageBlockReason` checks supported tokens recursively and reports the first unsupported kind; `pageUnsafe` is its boolean counterpart.
 - The same goes for a file the page editor would write so that it *means* something else, found by comparing marked's HTML of the file and of the page editor's Markdown, empty lines aside (`sameMeaning` in `editor/markdownSchema.ts`). TipTap doesn't escape every character that starts a block, so `\- not a list` would become a list item, and a list numbered from 0 would start at 1. Task lists are blocked too: the page editor has no checkbox and would drop it.
 - Once the user chose *Switch* in an open editor, switching between *.md* and *Page* doesn't ask again until the editor is closed.
 - The note at the top of a file that opens in source mode says which of the two it is: "Switch to Page to tidy this file's formatting" or "This file has <tables / images / HTML> that the page editor can't keep".
@@ -405,14 +405,14 @@ Mockup 4, option B. On a phone the floating + covered the ⓘ of the last card o
 
 Mockup 5, option B.
 
-- **Computers:** a check circle shows in the top-left corner of a card (the start of a row in list view) on hover and on keyboard focus; clicking it selects. Ctrl/⌘-click adds or removes, Shift-click selects the range from the last clicked item, Ctrl/⌘+A selects all, Esc clears. Clicking the name or thumbnail still opens.
+- **Computers:** a check circle shows in the top-left corner of a card (the start of a row in list view) on hover and on keyboard focus; clicking it selects. Ctrl/⌘-click adds or removes, Shift-click selects a range from the current anchor, and Ctrl/⌘+A selects the first 500 in display order when the list or its selection controls have focus. Esc clears the selection and anchor. Clicking the name or thumbnail still opens.
 - **Phones:** a long-press (500 ms, cancelled by moving) on an item starts selecting and selects it, with a short vibration where supported; then each tap adds or removes. Back clears the selection (§7).
 - **Bars:** at the top the count, *Select all* and ✕ (on phones in place of the header, on computers in the page head). At the bottom the actions with labels: on phones in place of the tab bar, on computers as a dark bar floating over the file area.
 - **Actions:** *Download* (one `.zip`), *Move*, *Star* (*Unstar* when all are starred), *Delete* (to the trash, one toast with *Undo*). In Trash: *Restore* and *Delete forever* (asks first, and needs a recent password like the single one). Share, Rename and Details stay one item at a time.
-- Everywhere items are listed for a signed-in user: folders, Recent, Starred, Shared with me, search results, Trash. Not on link pages. The selection is cleared when the list changes to another folder or section.
-- **Partial results:** every item is checked on its own. Items the user can't change are skipped and the toast says so: "3 moved. 2 skipped: you can only view them." Dragging a selection onto a folder is left for later.
-- **API:** `POST /api/nodes/batch {op, ids, target?}`, with `op` one of `move` (needs `target`), `trash`, `restore`, `star`, `unstar`, `delete` (forever, recent password). At most 500 IDs per request. Each item goes through the same function, rules and audit event as its single endpoint, in its own transaction; it is not all-or-nothing. The answer is `{done: [id], skipped: [{id, code}]}`. *Undo* after a delete is a `restore` of the `done` IDs. One request per action keeps the app inside the rate limits.
-- **Zip of several:** `POST /api/zips {ids}` answers `{url}`, a one-time download address (`/api/zips/<token>`, 128 random bits, kept in memory for 2 minutes), which the app then opens as a download. A download has to be a navigation to stream to disk, and the list of IDs doesn't fit a URL behind Cloudflare (16 KB). The zip holds each item at its top level (folders with their contents, trash left out); equal names get `(2)`. It is named after the folder when all items share one (`Photos.zip`), else `<app name> <date>.zip`. Same rules as the folder zip: what the user can open, 2 at a time per user. `files.Archive` grows from one root to a list of roots.
+- Everywhere items are listed for a signed-in user: folders, Recent, Starred, Shared with me, search results, Trash. Not on link pages. The selection is cleared when the folder, section or search query changes.
+- **Partial results:** every item is checked on its own. Move, Trash and Restore use the item's edit boundary, and permanent deletion requires drive-level editing. The toast reports how many were updated and skipped. Successful changes notify the affected folders so an open view refreshes in its current sort, even if the user left and returned during the request. Completing the request does not clear a newer selection. Dragging a selection onto a folder is left for later.
+- **API:** `POST /api/nodes/batch` takes `{op, ids, parentId?, starred?}`, with `op` one of `move` (needs `parentId`), `trash`, `restore`, `star` (needs `starred`), or `deleteForever` (needs a recent password). At most 500 IDs per request. Each item goes through the same function, rules and audit event as its single endpoint, in its own transaction; it is not all-or-nothing. The answer is `{done: [id], skipped: [{id, code}]}`. Successful restores also return `affectedParentIds`: the distinct visible destination folders (at most one per restored item). *Undo* after Trash restores only the `done` IDs. One request per action keeps the app inside the rate limits.
+- **Zip of several:** `POST /api/zips {ids}` answers `{url}`, a one-time download address (`/api/zips/<token>`, 128 random bits, kept in memory for 2 minutes), which the app then opens as a download. A download has to be a navigation to stream to disk, and the list of IDs doesn't fit a URL behind Cloudflare (16 KB). The zip holds each item at its top level (folders with their contents, trash left out); equal names get `(2)`. If all items have the same named parent folder and the user can see it, the zip uses that name (`Photos.zip`). Otherwise it uses `Homedrive YYYY-MM-DD.zip`, with the UTC date when the download starts. Same rules as the folder zip: what the user can open, 2 at a time per user. `files.Archive` grows from one root to a list of roots.
 
 ### Right-click menu (v3)
 
@@ -421,9 +421,9 @@ Mockup 8, option A.
 - Right-click on an item (also the context-menu key and Shift+F10) opens Homedrive's menu with what its info panel offers: *Open* (Enter), *Share…*, *Download*, *Rename…* (F2), *Move…*, *Star*, *Details* (Alt+Enter), *Delete* (Del), in groups, with the shortcut on the right. Entries the user can't use are left out, not greyed.
 - On a selection: *Download as .zip*, *Move…*, *Star*, *Delete*, headed by the count. Right-clicking an item outside the selection selects just that item first.
 - On empty space in a folder: *New folder*, *Upload files*, *Upload folder*, *New document*, *New spreadsheet* (where the user can add), then *Grid view* / *List view*. In Trash: *Restore*, *Delete forever*, *Details*. On link pages: *Open* and *Download*.
-- The shortcuts work in the file list without the menu: Enter opens, F2 renames, Delete moves to the trash (with *Undo*), Alt+Enter shows the details, Ctrl/⌘+A selects all.
+- The shortcuts work in the file list without the menu: Enter opens, F2 renames the focused item, Delete moves the focused item or its selection to the trash (with *Undo*), and Alt+Enter shows details for the focused item. Ctrl/⌘+A selects all from the file list or the focused file area. Escape or Back closes the menu first; pressing it again clears any remaining selection.
 - One `ContextMenu` component: `role="menu"` with `menuitem`s, arrow keys and Home/End, Enter picks, Esc or a click elsewhere closes, flipped to stay inside the window, focus back where it was. Its entries come from the same action functions as the info panel and the selection bar, so the three stay the same.
-- In text fields, the editor and the viewer the browser's own menu stays (copy, paste, spelling). On touch screens `contextmenu` (Android fires it on long-press) is ignored: long-press selects.
+- Breadcrumbs, non-item controls, text fields, the editor and the viewer keep the browser's own menu. On touch screens the app suppresses `contextmenu` only on items and folder background space, so long-press on an item can select it instead.
 
 ### Viewer zoom (v3)
 
@@ -443,14 +443,16 @@ Mockup 6, option B.
 
 Mockup 2, option A: the reverse of the zoom-in. At most 420 ms, transform and opacity only, nothing with *reduce motion*.
 
-- **They play on every way back:** the phone's back button or gesture, *← Back*, the breadcrumb and the rail. The router tells `motion.ts` that a navigation goes back up and from which folder, instead of the 2-second time window used now. Switching tabs or sidebar sections only fades.
+- **They play on every way back:** the phone's back button or gesture, *← Back*, the breadcrumb and the rail. The router tells `motion.ts` that a navigation goes back up and from which folder, instead of the 2-second time window used now. Opening a folder in the app starts at the top; Back can restore the previous scroll position even if the parent URL has a query. Switching tabs or sidebar sections only fades.
 - **Grid view:** the items of the folder you leave gather into the centre of its card in the parent and fade; the card grows back from 1.6× into its place, and its neighbours fade in. When that card isn't on screen, the parent just fades in.
 - **List view, both ways** (from the design handoff, §5): opening slides the folder's name into the "You are here" rail and the contents in from the right; going back slides the name from the rail back into its row. Below 1100 px, where the rail is hidden, rows only fade.
-- **Viewer:** a file opens growing from its card's thumbnail and closes shrinking back into it (shared-element FLIP). Without a visible thumbnail it keeps today's zoom-in and fades out.
+- **Viewer:** a file opens growing from its card's thumbnail and closes shrinking back into it (shared-element FLIP). A thumbnail completely hidden by the header or mobile tab bar counts as offscreen: the viewer keeps today's zoom-in and fades out.
 - **Editor:** closes by sliding down 40 px while fading, the reverse of its opening.
-- **No waiting:** `motion.ts` keeps the last 10 folder views (details and items, per sort) in memory, so going back draws the parent at once; it is refreshed in the background as now.
+- **No waiting:** `motion.ts` keeps the last 10 folder views (details and items, per sort) in memory, so going back draws the parent at once and refreshes in the background. Sign-out or an account change clears the cache. A denial from either request or a refresh that confirms changed permissions clears older views of that folder across sorts without discarding newer confirmations. An unauthenticated 401 from a folder load can sign out only the session that started it. Protected 401 responses leave the session cookie untouched; explicit logout still revokes the submitted session and clears the cookie.
 
 ### Fill in and sign PDFs (v3)
+
+**Status:** WP9 is deferred. This section describes the design, not implemented behavior.
 
 Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the account), 9d A (new version).
 
@@ -556,15 +558,23 @@ Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the
   GET    /api/s/{token}/nodes/{id}/content, /zip (with thumbnails also /thumb, /snippet, /preview)
   POST   /api/s/{token}/unlock                  {password} → grant cookie
   ```
-- **v3 additions:**
+- **v3 usability additions:**
 
   ```
-  POST   /api/nodes/batch                       {op: move|trash|restore|star|unstar|delete, ids (≤ 500), target?}
+  POST   /api/nodes/batch                       {op: move|trash|restore|star|deleteForever, ids (≤ 500), parentId?, starred?}
                                                 → {done: [id], skipped: [{id, code}]}; delete needs a recent password
   POST   /api/zips                              {ids (≤ 500)} → {url}: a one-time download, valid 2 minutes
   GET    /api/zips/{token}                      the zip of those items                  the user who asked
+  ```
+- **Home Assistant account endpoints (v2):**
+
+  ```
   POST   /api/admin/homeassistant/users         {email, name, haUsername, locale, driveIds} → Home Assistant user (§5)   admin
   POST   /api/me/password-link                  a Home Assistant user emails themselves a link to choose a password
+  ```
+- **Planned WP9 endpoints (not implemented):**
+
+  ```
   POST   /api/uploads                           v2, plus replaceId and ifVersion (with X-Lock-Id) for a filled-in PDF   can edit
   GET    /api/me/signatures                     the user's signature and initials
   PUT    /api/me/signatures/{kind}              signature|initials, image/png ≤ 256 KB; DELETE … removes it
@@ -604,10 +614,11 @@ Rules 3 and 4 apply only to the installed app (`display-mode: standalone`, or `n
 
 **How.** `router.ts` keeps a small model of the history:
 
-- Every entry the app makes carries `history.state = {hd: {i, kind, from}}`: its position, `page`, `layer`, `root` or `guard`, and the path it came from. The list of paths by position is kept in `sessionStorage`, so a reload in the same window keeps it.
-- **Layers** (`useBackLayer(open, close)`): opening a menu, `Modal`, the info sheet on phones, a selection, the viewer or the editor pushes an entry with the same URL. Back closes the topmost layer. Closing a layer from the UI calls `history.back()` so its entry goes too. The editor closes through its own `close()`; when the user then chooses *Keep editing*, its entry is pushed again. The desktop info side panel isn't a layer.
+- Every entry the app makes carries `history.state.hd`: an app history ID, its position, the kind (`page`, `layer`, `root` or `guard`), the path it came from and (for a layer) a token. The trail is kept in `sessionStorage` for reloads. Back and Forward skip known layer entries whose surfaces are no longer mounted.
+- **Layers** (`useBackLayer(open, close)`): opening a menu, `Modal`, an info sheet on phones, a selection, the viewer or the editor pushes an entry with the same URL. Back closes the topmost layer. Closing a layer from the UI calls `history.back()` so its entry goes too. The viewer's phone info drawer closes before the viewer and returns focus to its Info button. The editor closes through its own `close()`; when the user then chooses *Keep editing*, its entry is pushed again. Desktop info side panels aren't layers.
 - **In-page Back:** when the target is the previous entry (or n entries back for a breadcrumb), it goes back that many entries; otherwise it replaces the current entry with the target, so the phone's back never leads into the folder just left.
-- **Top-level destinations** (tab bar, sidebar sections, the logo, Account, Storage, and Home after *Save to Homedrive*): the app first goes back to the Home entry, then pushes the destination unless it is Home. Back from any of them is Home, and switching tabs never grows the history.
+- **Top-level destinations** (tab bar, sidebar sections, the logo, Account, Storage, and Home after *Save to Homedrive*): in installed mode the app first goes back to the armed Home entry, then pushes the destination unless it is Home. Back from any of them is Home, and switching tabs never grows the history. An ordinary browser tab keeps its usual navigation trail; successful Save still goes directly to Home.
+- **Direction**: `useNavigation()` exposes the last completed path change (outgoing and target paths, including query strings). Router calls distinguish opening a page, replacing it, going up and switching tabs; browser traversal reports Back or Forward when both entries are known.
 - **Launch (installed app):** when the first entry isn't `/`, it is replaced by `/` (`root`) with the address pushed after it. Home always has a `guard` entry above `root`; back from the guard lands on `root` and shows the sheet, without an entry of its own. Back again leaves the app; *Stay*, a tap outside or the 4 seconds push the guard again.
 - Unit tests run the rules against a fake `History`. The release check includes trying them in the installed app on Android (Chrome) and iPhone (home screen).
 

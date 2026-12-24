@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -191,6 +193,65 @@ func TestAPIRequiresSession(t *testing.T) {
 		if r := c.get(p); r.Code != 401 {
 			t.Errorf("GET %s without session: %d", p, r.Code)
 		}
+	}
+}
+
+func TestStaleFolder401KeepsNewSessionCookie(t *testing.T) {
+	env := newTestEnv(t)
+	const email = "a@example.com"
+	c := env.signIn(t, email, "A")
+	folder := "/api/nodes/" + rootOf(t, c, "personal")
+	old := c.cookie
+
+	logout := c.json("POST", "/api/auth/logout", nil)
+	expect(t, logout, http.StatusNoContent)
+	cookies := logout.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != sessionCookie || cookies[0].MaxAge >= 0 || c.cookie != "" {
+		t.Fatal("explicit logout did not expire the session cookie")
+	}
+
+	login := c.json("POST", "/api/auth/login", map[string]string{"email": email, "password": testPassword})
+	expect(t, login, http.StatusOK)
+	var ch struct{ Challenge string }
+	login.decode(t, &ch)
+	verify := c.json("POST", "/api/auth/verify", map[string]string{"challenge": ch.Challenge, "code": env.mail.lastCode(t, email)})
+	expect(t, verify, http.StatusOK)
+	if c.cookie == "" || c.cookie == old {
+		t.Fatal("same-account sign-in did not issue a new session cookie")
+	}
+
+	loginURL := &url.URL{Scheme: "https", Host: publicHost, Path: "/api/auth/verify"}
+	for _, path := range []string{folder, folder + "/children"} {
+		t.Run(path, func(t *testing.T) {
+			stale := env.client(t)
+			stale.cookie = old
+			rejected := stale.get(path)
+			expect(t, rejected, http.StatusUnauthorized)
+			if rejected.errorCode() != "unauthenticated" {
+				t.Fatalf("unexpected 401 body: %s", rejected.Body)
+			}
+
+			jar, err := cookiejar.New(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := &url.URL{Scheme: "https", Host: publicHost, Path: path}
+			// Deliver the old request's response after the new sign-in response.
+			jar.SetCookies(loginURL, verify.Result().Cookies())
+			jar.SetCookies(target, rejected.Result().Cookies())
+			cookies := jar.Cookies(target)
+			if len(cookies) != 1 || cookies[0].Name != sessionCookie || cookies[0].Value != c.cookie {
+				t.Fatal("stale 401 overwrote the newer session cookie")
+			}
+			for _, cookie := range rejected.Result().Cookies() {
+				if cookie.Name == sessionCookie {
+					t.Fatal("stale 401 attempted to set a session cookie")
+				}
+			}
+			followup := env.client(t)
+			followup.cookie = cookies[0].Value
+			expect(t, followup.get(path), http.StatusOK)
+		})
 	}
 }
 

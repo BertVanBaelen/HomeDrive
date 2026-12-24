@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { marked } from 'marked'
-import { linkHref, markdownText, pageUnsafe, readText, safeUrl, sameMarkdown, Session, writeText, type MdToken, type SessionIO } from '../src/editor/session.ts'
+import { linkHref, markdownText, pageBlockReason, pageUnsafe, readText, safeUrl, sameMarkdown, Session, writeText, type MdToken, type SessionIO } from '../src/editor/session.ts'
 
 test('line endings: the dominant one is kept, a byte order mark too', () => {
   for (const raw of ['a\r\nb\r\n', 'a\nb\n', 'a\r\nb\r\nc\n', 'a\nb\nc\r\n', '\uFEFFx\r\ny', '', 'x']) {
@@ -23,6 +23,12 @@ test('markdown keeps the final newline and compares without line endings', () =>
   assert.ok(!sameMarkdown('* a', '- a'))
 })
 
+test('markdown does not erase trailing newlines already present in an edit', () => {
+  const { format } = readText('\uFEFFa\r\n')
+  assert.equal(writeText(markdownText('b\n\n', format), format), '\uFEFFb\r\n\r\n')
+  assert.equal(markdownText('b\n\n', readText('a').format), 'b\n\n')
+})
+
 test('links go only to web pages and e-mail, also in loaded markdown', () => {
   for (const u of ['javascript:alert(1)', ' JavaScript:alert(1)', 'data:text/html,x', 'vbscript:x', '/x', 'file:///c:/x', ''])
     assert.ok(!safeUrl(u), u)
@@ -34,6 +40,25 @@ test('links go only to web pages and e-mail, also in loaded markdown', () => {
   assert.ok(!unsafe('# A\n\n- [x](https://a.b)\n  - <mailto:a@b.c>\n\n> **b**'))
   for (const md of ['[x](javascript:alert(1))', '- a\n  - [x](data:text/html,x)', 'a <b>b</b>', '<div>x</div>', '![i](https://a.b/i.png)', '[x](rel.md)', '| A | B |\n|---|---|\n| 1 | 2 |', '~~deleted~~', '- [ ] todo', '1. [x] done'])
     assert.ok(unsafe(md), md)
+})
+
+test('page block reason reports the first unsupported token, including nested tokens', () => {
+  assert.equal(pageBlockReason([{ type: 'table' }]), 'table')
+  const cases = [
+    ['[bad](javascript:alert(1))', 'link'],
+    ['> - good\n>   - [bad](notes.md)\n\n<img src=x>', 'link'],
+    ['- plain\n  - [x] done\n\n![i](https://a.b/i.png)', 'task-list'],
+    ['> **a <b>b**', 'html'],
+    ['![i](https://a.b/i.png)', 'image'],
+    ['~~deleted~~', 'del'],
+    ['> - [ok](https://a.b)', null],
+  ] as const
+  for (const [source, expected] of cases) {
+    const tokens = marked.lexer(source) as unknown as MdToken[]
+    assert.equal(pageBlockReason(tokens), expected, source)
+    assert.equal(pageUnsafe(tokens), expected !== null, source)
+  }
+  assert.equal(pageBlockReason([{ type: 'unknown' }, { type: 'table' }]), 'unknown')
 })
 
 type N = { version: string }
