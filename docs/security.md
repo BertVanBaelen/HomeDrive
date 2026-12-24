@@ -85,7 +85,11 @@ Out of scope: a compromised Home Assistant host or NAS, a compromised Cloudflare
 - The Markdown preview builds React elements from marked's tokens: no `innerHTML`, raw HTML shown as text, images never loaded, links limited to `http`, `https` and `mailto` with `rel="noopener noreferrer nofollow"`.
 - Folder-view cache entries are cleared on sign-out or account change; an access denial evicts stale entries for that folder across sorts. An obsolete 401 cannot clear a newer sign-in's cookie; explicit logout still revokes and clears the submitted session.
 
-WP9 (PDF fill and sign) is deferred and unimplemented. Its proposed controls for hostile PDFs, checked replacement and owner-only signature storage are in the [design](architecture.md#fill-in-and-sign-pdfs-v3); they are not current controls.
+### Fill in and sign PDFs (v3)
+- Signatures and initials are given only to their owner (`/api/me/signatures`, `no-store`); no admin or sharing route returns them. A stored one must decode as a PNG of at most 256 KB and 1600 × 600 pixels. Saving and deleting are audited, without the picture. They are in the database and its snapshots, as readable as the user's files are to whoever holds the server.
+- A filled-in PDF is saved with a checked upload (`replaceId`, `ifVersion`, `X-Lock-Id`): edit rights, the edit lock and the version are checked when it starts and again when it completes, so losing access or a newer version in between stops it. It counts against the limit for edits and is audited as `upload.replace`.
+- The PDF is read and written in the browser, by pdf.js (in its worker, no scripts run) and pdf-lib, under the app's CSP. The server never parses it, except for thumbnails as before. A hostile PDF can at worst hang or crash the tab of the person who opens it; over 50 MB or 500 pages it isn't opened for filling in.
+- It is a picture on the page, not proof of who signed: anyone who can edit the file can place one.
 
 ### Container and supply chain
 - Static Go binary on Alpine; no shell needed at runtime.
@@ -142,6 +146,7 @@ The WP1–WP8 release gate is open. Task 12 ran the local web and Go suites; see
 
 - Check the access matrix for mixed-permission selections, restore and delete-forever (including recent-password enforcement). Check that ZIP links are bound to the issuing session, expire, are consumed once, remain masked in logs and recheck permissions before streaming.
 - Check Markdown rendering with untrusted input, and check account changes, sign-out and revoked folder access while stale requests are in flight. Verify private items remain inaccessible across ordinary shares and public links.
+- Check that signatures stay with their owner (other users, admins, a disabled account), that a checked replace upload fails after losing access, the lock or the version halfway, and hostile PDFs in *Fill & Sign* (deep page trees, circular fields, huge pictures).
 - Recheck nested folder upload, sharing and normal versioned editing in the browser and run the full CI/security checks on the final candidate. Real Home Assistant and installed Android/iPhone validation remains outstanding.
 
 ## Reporting vulnerabilities

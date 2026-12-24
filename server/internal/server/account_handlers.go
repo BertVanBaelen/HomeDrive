@@ -15,6 +15,9 @@ func (s *Server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/me/password-link", s.authed(s.handleOwnPasswordLink))
 	mux.HandleFunc("GET /api/me/sessions", s.authed(s.handleSessions))
 	mux.HandleFunc("DELETE /api/me/sessions/{id}", s.authed(s.handleRevokeSession))
+	mux.HandleFunc("GET /api/me/signatures", s.authed(s.handleSignatures))
+	mux.HandleFunc("PUT /api/me/signatures/{kind}", s.authed(s.handleSaveSignature))
+	mux.HandleFunc("DELETE /api/me/signatures/{kind}", s.authed(s.handleDeleteSignature))
 
 	mux.HandleFunc("GET /api/admin/users", s.admin(s.handleListUsers))
 	mux.HandleFunc("POST /api/admin/users", s.admin(s.handleInviteUser))

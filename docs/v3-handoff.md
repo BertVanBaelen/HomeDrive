@@ -1,6 +1,6 @@
-# v3 usability handoff — 2026-12-15
+# v3 usability handoff — 2026-12-23
 
-WP1–WP8 are implemented in the usability worktree on `v3/usability-wp1-wp9`, based on `f2892c9`. The branch name reflects the original scope; **WP9 (PDF fill and sign) is deferred and unimplemented**. The add-on remains at 2.9.0; no version bump, release or deployment was made. See the [work plan](v3-ux-plan.md) and [architecture](architecture.md).
+WP1–WP9 are in `main`: WP1–WP8 through PR 38, WP9 (PDF fill and sign) through PR 43. The add-on remains at 2.9.0; no version bump, release or deployment was made. See the [work plan](v3-ux-plan.md) and [architecture](architecture.md).
 
 The security-summary commit `37deb04` remains on `v3/development`; it is not in this worktree's base. Carry it forward when integrating the branches rather than replacing `v3/development` with this worktree's history.
 
@@ -12,7 +12,20 @@ The security-summary commit `37deb04` remains on `v3/development`; it is not in 
 - Selection ZIPs stream through a short-lived, single-use link bound to the issuing session. The archive uses a shared parent name only when the requester can see it; otherwise it uses `Homedrive YYYY-MM-DD.zip` with the UTC date. Access is rechecked before streaming.
 - The viewer has auto-hiding phone zoom controls, a PDF page indicator and text-size controls. Direction-aware Back animations respect reduced motion. The last ten folder/sort views are cached per session, and stale denied views are evicted without letting an old response sign out a newer session.
 
-## Task 12 verification
+- *Fill & Sign* in the PDF viewer (WP9, `web/src/pdf/`): form fields are filled in over the page; text, a date, ✓, ✗, a signature and initials can be placed anywhere. Everything is written into the page on saving, as the file's next version, or as a copy in My Files for people who can only view it. Signatures are drawn or typed and kept with the account (migration `0012_signatures.sql`). PDFs with a password, a digital signature or an XFA form are read-only there.
+
+## WP9 verification — 2026-12-23
+
+| Check | Result |
+|---|---|
+| `npm run typecheck`, `npm test`, `npm run build` | Passed; 229 tests, 0 failures. |
+| `go vet ./...`, `go test ./...` | Passed, all packages. |
+| `staticcheck`, `gosec`, `npm audit` | Clean, with the exclusions CI uses for `gosec`; `npm audit` for the packages that ship. |
+| Browser, on a local instance (Chromium, 375 and 1280 px wide) | Filled in a form with every field type and placed a date, text and a drawn signature; saved, reopened, and the empty form was in the list of versions. A user with view access saved a signed copy, in Dutch, with the keyboard and a typed signature. A password, a digital signature and a file changed meanwhile gave their notes. |
+
+Not checked: XFA forms, forms from a real government or bank, and any phone. See below.
+
+## Task 12 verification (WP1–WP8)
 
 | Check | Result |
 |---|---|
@@ -25,8 +38,9 @@ The suites cover nested folder paths and file operations, resumable uploads and 
 
 ## Still open before release
 
-- Run the full CI/security checks on the final candidate. Local `staticcheck` and `gosec` could not resolve module metadata offline; race checks need a C compiler not available on this Windows host. The dependency advisory checks and multi-architecture image build were not run locally.
+- Run the full CI/security checks on the final candidate. Race checks need a C compiler not available on this Windows host. The dependency advisory checks and multi-architecture image build were not run locally.
 - On real Android Chrome and iPhone Safari, test both an installed app and a browser tab. Check Home Back/Stay/Close, share-sheet or Shortcut entry and Save/Open, Add and Trash, selection long-press, pinch and PDF controls. Verify ordinary desktop flows in Chrome, Firefox and Safari, including Back with reduced motion, keyboard/menu focus and complete upload/share/edit workflows.
+- *Fill & Sign* on a real phone: the on-screen keyboard over a field low on the page, iPhone Safari zooming in on small fields, drawing a signature with a finger, and the signature drawn on the phone offered on the computer. Try a real government form, and open the results in Adobe Acrobat and Apple Preview.
 - Verify the Home Assistant add-on on a real installation, including startup and login; check the [v3 security checklist](security.md#v3-usability-release-checks). Automated Home Assistant coverage does not replace a real install.
 - The ZIP naming tests cover a visible parent and the dated fallback. An extra fixture with different local and UTC calendar dates remains deferred to final review.
 

@@ -1,8 +1,8 @@
 # v3 usability: work plan
 
-## Implementation status — 2026-12-15
+## Implementation status — 2026-12-23
 
-WP1–WP8 are implemented in the worktree. WP9 (PDF fill and sign) is deferred and unimplemented; its design below is retained. Nothing has been released.
+WP1–WP9 are implemented; WP9 (PDF fill and sign) on its own branch, `v3/wp9-fill-sign-pdf`. Nothing has been released.
 
 | WP | State | Behavior in this pass |
 |---|---|---|
@@ -14,9 +14,9 @@ WP1–WP8 are implemented in the worktree. WP9 (PDF fill and sign) is deferred a
 | 6 Right-click menu | Implemented | Accessible item, selection and folder menus with scoped shortcuts; unused UI-kit dependencies removed. |
 | 7 Zoom | Implemented | Photo and PDF zoom, auto-hiding phone controls, PDF page indicator and phone text-size controls. |
 | 8 Back animations | Implemented | Direction-aware transitions, bounded folder-view cache and reduced-motion support. |
-| 9 Fill in and sign PDFs | Deferred | No implementation or validation in this pass. |
+| 9 Fill in and sign PDFs | Implemented | Form fields and placed items, drawn or typed signatures kept with the account, saving as a new version or as a copy in My Files. |
 
-Task 12 passed `npm run typecheck`, all 203 web tests, `npm run build`, `go vet ./...` and `go test -count=1 ./...`. Real installed Android/iPhone and Home Assistant checks are still open; see the [handoff](v3-handoff.md).
+For WP1–WP8, task 12 passed `npm run typecheck`, all 203 web tests, `npm run build`, `go vet ./...` and `go test -count=1 ./...`. Real installed Android/iPhone and Home Assistant checks are still open; see the [handoff](v3-handoff.md).
 
 The nine "easier to use" items of the [v3 roadmap](roadmap.md#v3), as they were chosen on 2026-11-13 from the options in [`homedrive-mockup/v3-options.html`](../homedrive-mockup/v3-options.html). What to build is described in [`architecture.md`](architecture.md); this file is the order to build it in, what each step touches and when it is done. Work happens on `v3/development`.
 
@@ -157,11 +157,11 @@ Web only. Needs WP2.
 - `editor/Editor.tsx`: closing slides down 40 px and fades.
 - **Done when:** the hardware back button, *← Back*, breadcrumbs and the rail all play the zoom back in grid and list view; a photo shrinks back into its card; nothing moves with reduced motion; going back never waits for the network.
 
-## WP9 · Fill in and sign PDFs (deferred)
+## WP9 · Fill in and sign PDFs
 
 Server and web. Needs WP7 (the PDF page view with zoom). Uses WP2's back layers once it is there.
 
-- **Start:** pick the PDF writer: `@cantoo/pdf-lib` (maintained fork of pdf-lib) with `@pdf-lib/fontkit`; check its license, bundle size (lazy-loaded) and that it fills and flattens the AcroForm field types and embeds an Inter subset. Pick the handwriting font (OFL, about 50 KB) and add it with its license under `web/public/fonts/`.
+- **Start:** pick the PDF writer: `@cantoo/pdf-lib` (maintained fork of pdf-lib) with `@cantoo/fontkit` (`@pdf-lib/fontkit` turned out not to work with it); check its license, bundle size (lazy-loaded) and that it fills and flattens the AcroForm field types and embeds an Inter subset. Pick the handwriting font (OFL, about 50 KB) and add it: Caveat, from `@fontsource/caveat`, so Vite ships it like Inter.
 - **Server**
   - A new migration `server/internal/db/migrations/00NN_signatures.sql` (the next free number) and the handlers `GET /api/me/signatures`, `PUT /api/me/signatures/{kind}`, `DELETE …` (next to the other `/api/me` routes in `account_handlers.go`): `image/png` only, at most 256 KB, decoded with `image/png` to check it is a PNG of at most 1600 × 600, `Cache-Control: no-store`, audit events.
   - `POST /api/uploads` (`files_handlers.go`, `files/uploads.go`): optional `replaceId` and `ifVersion` with `X-Lock-Id`; check edit rights, the lock and the version when the upload is created and again on completion; answer `lock_lost` / `edit_conflict` like `PUT /api/nodes/{id}/content`; the result is a new version of `replaceId` (the v2 *Replace* path), audited as `upload.replace`.
@@ -178,4 +178,4 @@ Server and web. Needs WP7 (the PDF page view with zoom). Uses WP2's back layers 
 ## When all are done
 
 - Update the [roadmap](roadmap.md#v3) status and the README table.
-- For WP1–WP8, check batch/ZIP access, Markdown preview, and session boundaries in the [v3 security checklist](security.md#v3-usability-release-checks). Check signature storage, checked replace uploads and hostile PDFs when WP9 is implemented.
+- For WP1–WP8, check batch/ZIP access, Markdown preview, and session boundaries in the [v3 security checklist](security.md#v3-usability-release-checks). For WP9, check signature storage, checked replace uploads and hostile PDFs there too.

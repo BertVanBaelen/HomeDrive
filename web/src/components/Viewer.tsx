@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createElement, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, type EditLock, type Node } from '../api'
 import { displayName, formatDateTime, formatDuration, formatSize } from '../format'
 import { useLocale, useT, type MessageKey } from '../i18n'
@@ -17,6 +17,7 @@ import { closeBackLayer, useBackLayer } from '../router'
 // editor, for the first file edited.
 const PdfView = lazy(() => import('./PdfView'))
 const Editor = lazy(() => import('../editor/Editor'))
+const FillSign = lazy(() => import('../pdf/FillSign'))
 const MarkdownPreview = lazy(() => import('./MarkdownPreview').then((m) => ({ default: m.MarkdownPreview })))
 
 const showableImage = /\.(jpe?g|png|gif|webp|avif|bmp)$/i
@@ -43,8 +44,8 @@ const isDoc = (n: Node) => canPreview(n) && (n.type === 'text' || n.type === 'co
 // Viewer shows one file full screen on dark, with previous/next through the
 // folder's files. Without onClose (a link to one file) the logo takes the
 // place of the close button; showInfo hides the info drawer for visitors.
-// With onSaved, files the user may edit in the app get an Edit button;
-// onSaved gets such a file as saved when its editor closes.
+// With onSaved, files the user may edit in the app get an Edit button, and
+// every PDF Fill & Sign; onSaved gets the file as saved when that closes.
 export function Viewer({
   files,
   index,
@@ -68,7 +69,7 @@ export function Viewer({
   const [info, setInfo] = useState(false)
   const phone = usePhone()
   const infoButton = useRef<HTMLButtonElement>(null)
-  const [editing, setEditing] = useState<{ node: Node; lockId: string } | null>(null)
+  const [editing, setEditing] = useState<{ node: Node; lockId?: string } | null>(null)
   // Not while editing: when the window gets narrow then, Info would come
   // above the editor for Back.
   const phoneInfo = showInfo && info && phone && !editing
@@ -142,6 +143,13 @@ export function Viewer({
         </div>
         {onSaved && n.editor && (
           <EditButton key={n.id} node={n} editing={!!editing} onEdit={(lockId) => setEditing({ node: n, lockId })} />
+        )}
+        {/* Who can't change the PDF fills in a copy. */}
+        {onSaved && !n.editor && n.type === 'pdf' && canPreview(n) && (
+          <button type="button" className="dark-btn dark-btn--label" aria-label={t('pdf.fillSign')} onClick={() => setEditing({ node: n })}>
+            <Icon d={icons.pencil} size={18} />
+            <span>{t('pdf.fillSign')}</span>
+          </button>
         )}
         {(n.type === 'text' || n.type === 'code') && (
           <div className="viewer__text-controls">
@@ -227,11 +235,13 @@ export function Viewer({
       </div>
       {editing && onSaved && (
         <Suspense fallback={null}>
-          <Editor node={editing.node} lockId={editing.lockId}
-            onClose={(node) => {
+          {createElement(editing.node.type === 'pdf' ? FillSign : Editor, {
+            ...editing,
+            onClose: (node) => {
               setEditing(null)
               onSaved(node)
-            }} />
+            },
+          })}
         </Suspense>
       )}
     </div>
@@ -282,11 +292,12 @@ function EditButton({ node, editing, onEdit }: { node: Node; editing: boolean; o
   }
 
   const other = lock && !lock.mine ? t('editor.editingBy', { name: lock.holder.name }) : ''
+  const label = other || t(lock ? 'editor.editHere' : node.editor === 'pdf' ? 'pdf.fillSign' : 'editor.edit')
   return (
-    <button type="button" className="dark-btn dark-btn--label" disabled={busy || !!other}
+    <button type="button" className="dark-btn dark-btn--label" disabled={busy || !!other} aria-label={label}
       title={other || (lock ? t('editor.editHereHint') : undefined)} onClick={edit}>
       <Icon d={icons.pencil} size={18} />
-      <span>{other || t(lock ? 'editor.editHere' : 'editor.edit')}</span>
+      <span>{label}</span>
     </button>
   )
 }

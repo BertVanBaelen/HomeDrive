@@ -34,6 +34,8 @@ type Upload struct {
 	Replaces string `json:"replaces,omitempty"`
 
 	description string
+	// lockHash and ifVersion are set on an upload that saves an edited file.
+	lockHash, ifVersion string
 }
 
 // Conflict says what an upload does when its name is taken by a file in
@@ -79,15 +81,45 @@ func (s *Service) CreateUpload(ctx context.Context, userID, parentID, name strin
 	if err := s.checkSpace(size); err != nil {
 		return Upload{}, err
 	}
-	u := Upload{ID: db.NewID(), ParentID: parentID, Name: name, Size: size, ChunkSize: ChunkSize, Replaces: replaces}
+	return s.startUpload(ctx, userID, Upload{ParentID: parentID, Name: name, Size: size, Replaces: replaces, description: description})
+}
+
+// CreateEditUpload starts a chunked upload of the new contents of a file
+// the user is editing: they hold its lock and started from ifVersion. Both
+// are checked again when it completes. It always becomes a version of that
+// file, never a file next to it.
+func (s *Service) CreateEditUpload(ctx context.Context, userID, nodeID, lockID, ifVersion string, size int64) (Upload, error) {
+	if size < 0 || size > MaxFileSize {
+		return Upload{}, ErrTooLarge
+	}
+	it, err := s.editableFile(ctx, s.db, userID, nodeID, true)
+	if err != nil {
+		return Upload{}, err
+	}
+	hash := hashLock(lockID)
+	if err := s.checkEdit(ctx, s.db, it, userID, hash, ifVersion); err != nil {
+		return Upload{}, err
+	}
+	if err := s.checkSpace(size); err != nil {
+		return Upload{}, err
+	}
+	u, err := s.startUpload(ctx, userID, Upload{ParentID: it.ParentID, Name: it.Name, Size: size, Replaces: it.ID, lockHash: hash, ifVersion: ifVersion})
+	// The folder isn't told: the file may be all that is shared with them.
+	u.ParentID = ""
+	return u, err
+}
+
+func (s *Service) startUpload(ctx context.Context, userID string, u Upload) (Upload, error) {
+	u.ID, u.ChunkSize = db.NewID(), ChunkSize
 	if err := s.store.CreateUpload(u.ID); err != nil {
 		return Upload{}, err
 	}
 	now := s.now()
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO uploads (id, user_id, parent_id, name, size, description, replace_node_id, created_at, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, nullif(?, ''), ?, ?)`,
-		u.ID, userID, parentID, name, size, description, replaces, db.FormatTime(now), db.FormatTime(now.Add(uploadTimeout))); err != nil {
+		`INSERT INTO uploads (id, user_id, parent_id, name, size, description, replace_node_id, edit_lock, if_version, created_at, expires_at)
+		 VALUES (?, ?, ?, ?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?)`,
+		u.ID, userID, u.ParentID, u.Name, u.Size, u.description, u.Replaces, u.lockHash, u.ifVersion,
+		db.FormatTime(now), db.FormatTime(now.Add(uploadTimeout))); err != nil {
 		s.store.RemoveUpload(u.ID)
 		return Upload{}, err
 	}
@@ -123,10 +155,14 @@ func (s *Service) upload(ctx context.Context, userID, id string) (Upload, error)
 	}
 	u := Upload{ID: id, ChunkSize: ChunkSize}
 	err := s.db.QueryRowContext(ctx,
-		`SELECT parent_id, name, size, received, description, coalesce(replace_node_id, '') FROM uploads WHERE id = ? AND user_id = ? AND expires_at > ?`,
-		id, userID, s.stamp()).Scan(&u.ParentID, &u.Name, &u.Size, &u.Received, &u.description, &u.Replaces)
+		`SELECT parent_id, name, size, received, description, coalesce(replace_node_id, ''), coalesce(edit_lock, ''), coalesce(if_version, '')
+		 FROM uploads WHERE id = ? AND user_id = ? AND expires_at > ?`,
+		id, userID, s.stamp()).Scan(&u.ParentID, &u.Name, &u.Size, &u.Received, &u.description, &u.Replaces, &u.lockHash, &u.ifVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Upload{}, ErrNotFound
+	}
+	if u.lockHash != "" {
+		u.ParentID = "" // see CreateEditUpload
 	}
 	return u, err
 }
@@ -193,14 +229,27 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, id string) (Node, 
 	if u.Received != u.Size {
 		return Node{}, ErrIncomplete
 	}
-	// Fail before building the object if the folder went away meanwhile.
-	if _, err := s.editableFolder(ctx, s.db, userID, u.ParentID); err != nil {
-		return Node{}, err
+	var target string
+	check := func(q querier, it item) error { return s.idle(ctx, q, it.ID, userID, true) }
+	if u.lockHash != "" {
+		// An edited file is saved into that file or not at all, wherever it
+		// is by now.
+		target = u.Replaces
+		check = func(q querier, it item) error { return s.checkEdit(ctx, q, it, userID, u.lockHash, u.ifVersion) }
+	} else {
+		// Fail before building the object if the folder went away meanwhile.
+		if _, err := s.editableFolder(ctx, s.db, userID, u.ParentID); err != nil {
+			return Node{}, err
+		}
+		target = s.replaceTarget(ctx, userID, u)
 	}
-	target := s.replaceTarget(ctx, userID, u)
-	if target != "" {
+	if target != "" || u.lockHash != "" {
 		// Checked before the upload is consumed, so it can be retried.
-		if err := s.idle(ctx, s.db, target, userID, true); err != nil {
+		it, err := s.editableFile(ctx, s.db, userID, target, false)
+		if err != nil {
+			return Node{}, err
+		}
+		if err := check(s.db, it); err != nil {
 			return Node{}, err
 		}
 	}
@@ -210,9 +259,7 @@ func (s *Service) CompleteUpload(ctx context.Context, userID, id string) (Node, 
 	}
 	nodeID := target
 	if target != "" {
-		_, err = s.swap(ctx, userID, target, stored{objectID, sum, u.Size, ""}, func(q querier, it item) error {
-			return s.idle(ctx, q, it.ID, userID, true)
-		})
+		_, err = s.swap(ctx, userID, target, stored{objectID, sum, u.Size, ""}, check)
 	} else {
 		nodeID, err = s.addFile(ctx, userID, u.ParentID, u.Name, u.description, objectID, sum, u.Size)
 	}

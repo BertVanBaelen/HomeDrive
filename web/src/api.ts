@@ -91,7 +91,7 @@ export interface Node {
   editor?: EditorKind
 }
 
-export type EditorKind = 'markdown' | 'text' | 'sheet'
+export type EditorKind = 'markdown' | 'text' | 'sheet' | 'pdf'
 
 // EditLock is who is editing a file; mine: the user, in another window.
 export interface EditLock {
@@ -334,6 +334,14 @@ export interface PasswordLink {
   purpose: 'invite' | 'reset'
 }
 
+// Signature is the user's own signature or initials, for signing PDFs.
+export type SignatureKind = 'signature' | 'initials'
+export interface Signature {
+  kind: SignatureKind
+  png: string // base64
+  updatedAt: string
+}
+
 export interface Upload {
   id: string
   parentId: string
@@ -525,6 +533,10 @@ export const api = {
   deviceTokens: () => request<DeviceToken[]>('GET', '/api/me/devices'),
   createDeviceToken: (name: string) => request<{ device: DeviceToken; token: string }>('POST', '/api/me/devices', { name }),
   revokeDeviceToken: (id: string) => request<void>('DELETE', `/api/me/devices/${encodeURIComponent(id)}`),
+  signatures: () => request<Signature[]>('GET', '/api/me/signatures'),
+  saveSignature: (kind: SignatureKind, png: Blob) =>
+    request<void>('PUT', `/api/me/signatures/${kind}`, undefined, { body: png, headers: { 'Content-Type': 'image/png' } }),
+  deleteSignature: (kind: SignatureKind) => request<void>('DELETE', `/api/me/signatures/${kind}`),
   homeAssistantLink: () => request<{ username: string }>('GET', '/api/me/homeassistant'),
   linkHomeAssistant: (username: string, password: string) =>
     request<{ username: string }>('PUT', '/api/me/homeassistant', { username, password }),
@@ -556,6 +568,13 @@ export const api = {
 
   createUpload: (parentId: string, name: string, size: number, description = '', conflict?: UploadConflict) =>
     request<Upload>('POST', '/api/uploads', { parentId, name, size, description, conflict }),
+  // createEditUpload saves an edited file (a filled-in PDF) as its next
+  // version; like the other saves it needs the lock and the version.
+  createEditUpload: (id: string, lockId: string, version: string, size: number) =>
+    request<Upload>('POST', '/api/uploads', undefined, {
+      body: JSON.stringify({ replaceId: id, ifVersion: version, size }),
+      headers: { 'Content-Type': 'application/json', 'X-Lock-Id': lockId },
+    }),
   uploadStatus: (id: string) => request<Upload>('GET', `/api/uploads/${encodeURIComponent(id)}`),
   completeUpload: (id: string) => request<Node>('POST', `/api/uploads/${encodeURIComponent(id)}/complete`),
   // uploadChunk sends a chunk without progress (uploads.ts reports it).

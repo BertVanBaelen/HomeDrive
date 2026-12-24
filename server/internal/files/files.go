@@ -128,8 +128,8 @@ type Node struct {
 	// DurationMs is the length of a video or audio file, once known.
 	DurationMs int64 `json:"durationMs,omitempty"`
 	// CanEdit is set on files the user may change the contents of, and
-	// Editor on those the app can edit for them: "markdown", "text" or
-	// "sheet". Neither is ever told to link visitors.
+	// Editor on those the app can edit for them: "markdown", "text",
+	// "sheet" or "pdf". Neither is ever told to link visitors.
 	CanEdit bool   `json:"canEdit,omitempty"`
 	Editor  string `json:"editor,omitempty"`
 	// CanChange requires edit access to the containing folder, not just the item.

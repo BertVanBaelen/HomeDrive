@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 
 import { flushSync } from 'react-dom'
 import { api, ApiError, type Node } from '../api'
 import { errorText, Modal } from '../components/Dialogs'
+import { trapTab } from '../components/focus'
 import { fileTypes, Icon, icons } from '../components/Icon'
 import { showToast } from '../components/Toast'
 import { displayName, formatDateTime } from '../format'
@@ -38,8 +39,6 @@ export default function Editor(props: { node: Node; lockId?: string; onClose: (n
       blob={(s: string) => new Blob([s], { type: 'text/plain' })} />
   )
 }
-
-const tabbable = 'button:not(:disabled), input, textarea, [contenteditable="true"], [tabindex="0"]'
 
 function Frame<P>({ node, lockId, onClose, Body, save, blob, copyExt }: {
   node: Node
@@ -149,13 +148,7 @@ function Frame<P>({ node, lockId, onClose, Body, save, blob, copyExt }: {
       e.stopPropagation()
       void close()
     } else if (e.key === 'Tab') {
-      const all = [...root.current!.querySelectorAll<HTMLElement>(tabbable)]
-      const i = all.indexOf(document.activeElement as HTMLElement)
-      const to = e.shiftKey ? (i <= 0 ? all.at(-1) : null) : i === all.length - 1 ? all[0] : null
-      if (to) {
-        e.preventDefault()
-        to.focus()
-      }
+      trapTab(e, root.current!)
     }
   }
 
