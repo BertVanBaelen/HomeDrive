@@ -1,6 +1,6 @@
 # v3 usability handoff — 2026-12-23
 
-WP1–WP8 are on `v3/usability-wp1-wp9`, which has `main` at `b578793` merged in. **WP9 (PDF fill and sign) is on `v3/wp9-fill-sign-pdf`**, which starts from that branch. The add-on remains at 2.9.0; no version bump, release or deployment was made. See the [work plan](v3-ux-plan.md) and [architecture](architecture.md).
+WP1–WP9 are in `main`: WP1–WP8 through PR 38, WP9 (PDF fill and sign) through PR 43. The add-on remains at 2.9.0; no version bump, release or deployment was made. See the [work plan](v3-ux-plan.md) and [architecture](architecture.md).
 
 The security-summary commit `37deb04` remains on `v3/development`; it is not in this worktree's base. Carry it forward when integrating the branches rather than replacing `v3/development` with this worktree's history.
 
