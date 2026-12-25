@@ -452,7 +452,7 @@ Mockup 2, option A: the reverse of the zoom-in. At most 420 ms, transform and op
 
 ### Fill in and sign PDFs (v3)
 
-**Status:** built (WP9), not released; see the [handoff](v3-handoff.md) for what is still to be checked on real devices.
+**Status:** built (WP9, 3.0.0); see the [handoff](v3-handoff.md) for what is still to be checked on real devices.
 
 Mockup 9: 9a A (toolbar, tap to place), 9b B (draw or type), 9c A (kept with the account), 9d A (new version).
 
