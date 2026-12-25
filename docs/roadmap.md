@@ -53,7 +53,7 @@ Not in v2: storage quotas, disk health and RAID status, public links that allow 
 
 ## v3
 
-Status 2026-12-23: usability WP1–WP9 are implemented, not released. WP9 (PDF fill and sign) is on its own branch, `v3/wp9-fill-sign-pdf`. See the [work plan](v3-ux-plan.md#implementation-status--2026-12-15) and [handoff](v3-handoff.md) for verification and remaining release checks.
+Status 2026-12-25: *Upload folders* (2.9.0) and *Easier to use* (WP1–WP9, 3.0.0) are built; restore, your own name, nicer emails and notifications are not. See the [work plan](v3-ux-plan.md#implementation-status--2026-12-23) and [handoff](v3-handoff.md) for verification and the checks that are still open.
 
 - `homedrive restore <backup folder> [snapshot]`: rebuild a working installation from a backup, offline, after the data disk or the state dir is lost. It writes the database snapshot (newest by default) to the state dir and copies the referenced objects into an empty `data_path`. The instance ID stays the same, so the data folder and backup folder markers keep matching. It refuses a non-empty target and lists files whose contents are missing from the backup. Documented in `DOCS.md` together with moving the data folder to another drive (copy the folder with its `.homedrive` marker, change `data_path`), which already works without a restore.
 - **Your own name** ([design](architecture.md#app-name-v3)): the option `app_name` (for example "Van Baelen Drive") replaces "Homedrive" almost everywhere: pages, browser tabs, the installed app, emails and push notifications. Next to the logo, "Homedrive" stays as a small gray line under the name. Without the option everything stays "Homedrive".

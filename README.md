@@ -22,7 +22,7 @@ Details and designs are in the [full roadmap](docs/roadmap.md).
 |---|---|---|
 | v1 | Built, release security check open | Accounts, files, viewers, PWA and share target, backup, design, English and Dutch |
 | v2 | Built up to 2.9.0, release security check open | Shared drives, sharing and public links, descriptions and saved links, thumbnails, Storage page, Home Assistant login and Home Assistant users, Markdown, text and spreadsheet editors with versions and edit locks. Open: the [v2 security check](docs/security-review-v2.md) |
-| v3 | Usability WP1–WP9 implemented; release checks open. | Markdown preview, Back and animations, multi-select, right-click menu, viewer zoom, phone navigation and folder picker, filling in and signing PDFs. Other planned v3 work is listed in the [roadmap](docs/roadmap.md#v3). |
+| v3 | Usability built (3.0.0), device and security checks open | Markdown preview, Back and animations, multi-select, right-click menu, viewer zoom, phone navigation and folder picker, filling in and signing PDFs. Other planned v3 work is listed in the [roadmap](docs/roadmap.md#v3). |
 | VX | Not decided | Real-time co-editing, approve link for sign-in, forgot password |
 | Later | Ideas | Word preview, passkeys and authenticator apps, custom AppArmor profile |
 

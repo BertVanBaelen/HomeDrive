@@ -1,6 +1,6 @@
 # v3 usability handoff — 2026-12-23
 
-WP1–WP9 are in `main`: WP1–WP8 through PR 38, WP9 (PDF fill and sign) through PR 43. The add-on remains at 2.9.0; no version bump, release or deployment was made. See the [work plan](v3-ux-plan.md) and [architecture](architecture.md).
+WP1–WP9 are in `main`: WP1–WP8 through PR 38, WP9 (PDF fill and sign) through PR 43. They are released together as 3.0.0, with the checks below still open. See the [work plan](v3-ux-plan.md) and [architecture](architecture.md).
 
 The security-summary commit `37deb04` remains on `v3/development`; it is not in this worktree's base. Carry it forward when integrating the branches rather than replacing `v3/development` with this worktree's history.
 
@@ -36,7 +36,7 @@ Not checked: XFA forms, forms from a real government or bank, and any phone. See
 
 The suites cover nested folder paths and file operations, resumable uploads and ordinary upload replacement; sharing and public-link permissions; and edit locks, save conflicts, version history and restore. This is automated evidence, not an end-to-end browser sign-off.
 
-## Still open before release
+## Still open
 
 - Run the full CI/security checks on the final candidate. Race checks need a C compiler not available on this Windows host. The dependency advisory checks and multi-architecture image build were not run locally.
 - On real Android Chrome and iPhone Safari, test both an installed app and a browser tab. Check Home Back/Stay/Close, share-sheet or Shortcut entry and Save/Open, Add and Trash, selection long-press, pinch and PDF controls. Verify ordinary desktop flows in Chrome, Firefox and Safari, including Back with reduced motion, keyboard/menu focus and complete upload/share/edit workflows.

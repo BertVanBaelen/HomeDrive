@@ -2,6 +2,44 @@
 
 From v2 on, the first number is the roadmap version (v2, v3, …), the second goes up with each feature and the third with each set of fixes. Home Assistant offers an update as soon as a new version is released.
 
+## 3.0.0
+
+Homedrive is easier to use, on phones and on computers, and you can fill in and sign PDFs. Early parts of some of these features were already in 2.9.0; they are finished and described here for the first time.
+
+**Fill in and sign PDFs**
+
+- Open a PDF and press *Fill & Sign*. Fill in its form fields on the page, and place text, a date, ✓, ✗, a signature or initials anywhere.
+- Draw or type your signature. It is kept with your account for all your devices, only you can see and use it, and you manage it in *Account Settings*. It is a picture on the page, not a digital signature with eID or itsme.
+- The filled-in PDF becomes the file, and the empty one stays in *Versions*. If you can only view the file, you get a filled-in copy in My Files.
+- PDFs with a password, a digital signature or an XFA form, and those over 50 MB or 500 pages, can't be filled in and say why.
+
+**Select several items**
+
+- Click the check circle, Ctrl- or Shift-click, or press and hold on a phone. Then download as one `.zip`, move, star or delete them together, up to 500 at a time. *Undo* brings back what you deleted.
+
+**Phones**
+
+- The + is now in the middle of the tab bar, where it no longer covers a file's ⓘ. *Trash* moved to the account menu.
+- Back closes what is open first and then goes back through the folders you visited. In the installed app it ends on Home and asks before closing Homedrive.
+- *Save to Homedrive* can make a new folder while you choose where to save, and then goes to Home with a button to open what you saved.
+
+**Viewer**
+
+- Only the photo, PDF or text zooms, not the whole page: pinch, double-tap, Ctrl + wheel or the zoom bar. PDFs stay sharp and show the page number. On phones, swipe to the next file.
+- Markdown files open as a formatted page, with a *Page | .md* switch. When a file can only be edited as source, the editor says which part the page editor can't keep.
+
+**Computers**
+
+- Right-click a file, a selection or the empty space in a folder for a menu. Shortcuts: Enter opens, F2 renames, Delete moves to the trash, Alt+Enter shows the details and Ctrl+A selects all.
+
+**Also**
+
+- Going back shrinks a folder or file into its card. This follows your device's *reduce motion* setting.
+- Fixed: the edit buttons of a folder could stay visible for a while after your access was reduced to viewing. The server already refused the changes.
+- Updated Alpine, the Go toolchain and other dependencies.
+
+The database gets a new table; going back to 2.9.0 means restoring the backup made before the update.
+
 ## 2.9.0
 
 **Upload folders**

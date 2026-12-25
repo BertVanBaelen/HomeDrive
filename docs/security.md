@@ -142,7 +142,7 @@ v2 is not released until the v1 checks are repeated on the new surface and these
 
 ## v3 usability release checks
 
-The WP1–WP8 release gate is open. Task 12 ran the local web and Go suites; see the [handoff](v3-handoff.md) for results and remaining device and CI checks. Before release:
+The WP1–WP9 checks are open: 3.0.0 is released with CI passed and without the manual checks below. See the [handoff](v3-handoff.md) for what was run. Still to do:
 
 - Check the access matrix for mixed-permission selections, restore and delete-forever (including recent-password enforcement). Check that ZIP links are bound to the issuing session, expire, are consumed once, remain masked in logs and recheck permissions before streaming.
 - Check Markdown rendering with untrusted input, and check account changes, sign-out and revoked folder access while stale requests are in flight. Verify private items remain inaccessible across ordinary shares and public links.

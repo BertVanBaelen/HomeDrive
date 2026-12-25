@@ -2,7 +2,7 @@
 
 ## Implementation status — 2026-12-23
 
-WP1–WP9 are implemented; WP9 (PDF fill and sign) on its own branch, `v3/wp9-fill-sign-pdf`. Nothing has been released.
+WP1–WP9 are implemented and released together as 3.0.0.
 
 | WP | State | Behavior in this pass |
 |---|---|---|
